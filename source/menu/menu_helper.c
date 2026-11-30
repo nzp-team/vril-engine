@@ -514,11 +514,11 @@ void Menu_DrawCustomBackground (qboolean draw_images)
 		float alphaf = 0;
 
 		if (elapsed_background_time < 1.0f) {
-			alphaf = 1.0f - (float)sin((elapsed_background_time / 1.0f) * ((float)M_PI / 2));  // Opacity from 1 -> 0
+			alphaf = 1.0f - sinf(elapsed_background_time * ((float)M_PI / 2));  // Opacity from 1 -> 0
 		} else if (elapsed_background_time < 6.0f) {
 			alphaf = 0.0f;
 		} else if (elapsed_background_time < 7.0f) {
-			alphaf = (float)sin(((elapsed_background_time - 6.0f) / 1.0f) * ((float)M_PI / 2));  // Opacity from 0 -> 1
+			alphaf = sinf((elapsed_background_time - 6.0f) * ((float)M_PI / 2));  // Opacity from 0 -> 1
 		}
 
 		if (alphaf < 0.0f) alphaf = 0.0f;

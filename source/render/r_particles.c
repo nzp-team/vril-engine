@@ -1577,12 +1577,12 @@ R_ElectricCherryBurst(const vec3_t origin, float radius, float fade, qboolean em
     byte core[4] = {210, 232, 255, (byte)(255 * fade)};
     byte glow[4] = {99, 118, 255, (byte)(115 * fade)};
     byte spark[4] = {170, 220, 255, 255};
-    float heading = (rand() % 360) * (M_PI / 180.0f);
+    float heading = DEG2RAD(rand() % 360);
     int i, j, arcs = 8;
 
     for (i = 0; i < arcs; i++) {
         vec3_t start, end;
-        float angle = heading + (i * 360.0f / arcs + rand() % 25 - 12) * (M_PI / 180.0f);
+        float angle = heading + DEG2RAD(i * 360.0f / arcs + rand() % 25 - 12);
         float dx = cosf(angle), dy = sinf(angle);
         float reach = CLAMP(14.0f, radius * 0.22f, 30.0f) + rand() % 8;
         float height = 38 + rand() % 46;
@@ -1611,7 +1611,7 @@ R_ElectricCherryBurst(const vec3_t origin, float radius, float fade, qboolean em
 
     for (i = 0; i < 112; i++) {
         vec3_t point, velocity;
-        float angle = (rand() % 360) * (M_PI / 180.0f);
+        float angle = DEG2RAD(rand() % 360);
         float distance = CLAMP(16.0f, radius * 0.45f, 65.0f) * (rand() % 100) * 0.01f;
         float dx = cosf(angle), dy = sinf(angle);
 
@@ -1633,6 +1633,7 @@ R_DrawElectricCherry(void)
     size_t i;
     int j;
     qboolean drawing = false;
+    double now = cl.time;
 
     for (i = 0; i < sizeof(electric_cherry) / sizeof(electric_cherry[0]); i++) {
         const float * origin = electric_cherry[i].origin;
@@ -1641,7 +1642,7 @@ R_DrawElectricCherry(void)
 
         if (!electric_cherry[i].radius)
             continue;
-        age = particle_time - electric_cherry[i].start;
+        age = (float)(now - electric_cherry[i].start);
         if (age < 0)
             continue;
         if (age >= 1.15f) {
@@ -1657,9 +1658,9 @@ R_DrawElectricCherry(void)
         inner = radius * 0.80f;
         crest = radius * 0.96f;
 
-        if (!cl.paused && age < 1.05f && particle_time >= electric_cherry[i].next_burst) {
+        if (!cl.paused && age < 1.05f && now >= electric_cherry[i].next_burst) {
             R_ElectricCherryBurst(origin, electric_cherry[i].radius, 1 - age * 0.78f, electric_cherry[i].next_burst == electric_cherry[i].start, electric_cherry[i].pulse);
-            electric_cherry[i].next_burst = particle_time + 0.075 + (rand() % 7) * 0.01;
+            electric_cherry[i].next_burst = now + 0.075 + (rand() % 7) * 0.01;
         }
 
         if (fade <= 0)

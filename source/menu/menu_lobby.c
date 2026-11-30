@@ -196,9 +196,9 @@ void Menu_Lobby_Draw (void)
         Menu_DrawFill(x_pos, y_pos - (_CHAR_HEIGHT+2), ((float)(image_width*vid.scale)*(lobby_delta/(vid.width/60))/2), (vid.height/vid.scale)/36, 136, 136*(lobby_delta/(vid.width/60)), 136*(lobby_delta/(vid.width/60)), 230);
         Menu_DrawFill(x_pos, y_pos - (_CHAR_HEIGHT+2), -((float)(image_width*vid.scale)*(lobby_delta/(vid.width/60))/2), (vid.height/vid.scale)/36, 136, 136*(lobby_delta/(vid.width/60)), 136*(lobby_delta/(vid.width/60)), 230);
 
-        if (menu_lobby_last != (float)floor(lobby_delta)) {
+        if (menu_lobby_last != floorf(lobby_delta)) {
             Menu_SetSound(MENU_SND_BEEP);
-            menu_lobby_last = (float)floor(lobby_delta);
+            menu_lobby_last = floorf(lobby_delta);
         }
     } else if (lobby_delta < 0 && menu_lobby_countdown != 0) {
         // Start a match!
