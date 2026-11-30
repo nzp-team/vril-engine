@@ -938,7 +938,7 @@ static void V_CalcGameOverRefdef (void)
 	view->model = NULL;
 
 	if (cl.stats[STAT_GAMEOVER] == GAMEOVER_CAMERAS && cl.gameover_camera.duration > 0) {
-		float elapsed = CLAMP(0.0f, (float)(cl.time - cl.gameover_camera.start), cl.gameover_camera.duration);
+		float elapsed = CLAMP(0.0f, (float)(cl.time - (double)cl.gameover_camera.start), cl.gameover_camera.duration);
 		VectorMA(cl.gameover_camera.origin, elapsed, cl.gameover_camera.velocity, r_refdef.vieworg);
 		VectorMA(cl.gameover_camera.angles, elapsed, cl.gameover_camera.avelocity, r_refdef.viewangles);
 		return;
