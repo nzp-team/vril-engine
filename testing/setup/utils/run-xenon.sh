@@ -6,7 +6,8 @@ working_dir="$2"
 emulator="$3"
 log="$4"
 test_name="$5"
-failed='Test suite failed:|QCVM opcode test failed|Segmentation fault!|Host_Error|Sys_Error|invalid opcode found|PPC Interpreter: Invalid instruction'
+guest_exception='Segmentation fault!|Exception vector!'
+failed="Test suite failed:|QCVM opcode test failed|${guest_exception}|Host_Error|Sys_Error|invalid opcode found|PPC Interpreter: Invalid instruction"
 
 cd "$working_dir"
 ulimit -f 16384
@@ -32,6 +33,12 @@ started=$SECONDS
 reported=$SECONDS
 while kill -0 "$pid" 2>/dev/null; do
     if grep -qE "$failed" "$log"; then
+        if grep -qE "$guest_exception" "$log"; then
+            crash_deadline=$((SECONDS + 10))
+            while kill -0 "$pid" 2>/dev/null && (( SECONDS < crash_deadline )) && ! grep -qF 'On uart:' "$log"; do
+                sleep 0.2
+            done
+        fi
         echo 'Xenon reported a test or emulation failure.'
         tail -n 40 "$log"
         exit 1

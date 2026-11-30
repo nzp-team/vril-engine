@@ -29,5 +29,5 @@ PS3_ParticleBlend(int source, int destination, int half_resolution);
         (id) == p_smoke || (id) == p_raysmoke || (id) == p_dpfire || (id) == p_dpsmoke ||             \
         (id) == p_flame || (id) == p_lavatrail || (id) == p_torch_flame || (id) == p_q3flame)
 
-#define Hyena_SetBlendFunction(source, destination)                                                \
-        PS3_ParticleBlend((source), (destination), PS3_HALFRES_TYPE(pt->id))
+#define R_SetParticleBlend(source, destination, id)                                                \
+        PS3_ParticleBlend((source), (destination), PS3_HALFRES_TYPE(id))

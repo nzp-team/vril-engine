@@ -290,9 +290,9 @@ typedef struct {
 static uint32_t
 Mod_AliasCacheVariant(void)
 {
-    const uint32_t fields[] = { 0x4d444c02u,                   sizeof(aliashdr_t), sizeof(maliasframedesc_t),
-                                sizeof(trivertx_t),            sizeof(void *),     LittleLong(1) == 1,
-                                Hyena_PackedArraysSupported(), Hyena_MorphMeshesSupported() };
+    qboolean packed = Hyena_PackedArraysSupported();
+    const uint32_t fields[] = { packed ? 0x4d444c03u : 0x4d444c02u, sizeof(aliashdr_t), sizeof(maliasframedesc_t),
+                                sizeof(trivertx_t), sizeof(void *), LittleLong(1) == 1, packed, Hyena_MorphMeshesSupported() };
 
     return AssetCache_HashWords(fields, sizeof(fields) / sizeof(fields[0]));
 }

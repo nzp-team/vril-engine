@@ -23,6 +23,10 @@
 
 #include "../nzportable_def.h"
 
+#ifndef R_SetParticleBlend
+#define R_SetParticleBlend(source, destination, id) Hyena_SetBlendFunction((source), (destination))
+#endif
+
 static qboolean r_particle_separate_view;
 
 static void
@@ -1157,7 +1161,7 @@ static unsigned int electric_cherry_pulse;
 void
 R_ElectricCherry(vec3_t origin, float radius, int owner, float foot_offset)
 {
-    int i, slot = 0;
+    size_t i, slot = 0;
 
     if (radius <= 0 || radius > 512)
         return;
@@ -1538,7 +1542,7 @@ DRAW_PARTICLE_BILLBOARD(particle_texture_t * ptex, particle_t * p, vec3_t * coor
 }
 
 static void
-R_MoveElectricCherry(int slot)
+R_MoveElectricCherry(size_t slot)
 {
     vec3_t position, delta;
     int owner = electric_cherry[slot].owner;
@@ -1626,7 +1630,8 @@ R_ElectricCherryBurst(const vec3_t origin, float radius, float fade, qboolean em
 static void
 R_DrawElectricCherry(void)
 {
-    int i, j;
+    size_t i;
+    int j;
     qboolean drawing = false;
 
     for (i = 0; i < sizeof(electric_cherry) / sizeof(electric_cherry[0]); i++) {
@@ -1739,7 +1744,7 @@ R_DrawParticles(void)
             continue;
         }
 
-        Hyena_SetBlendFunction(pt->SrcBlend, pt->DstBlend);
+        R_SetParticleBlend(pt->SrcBlend, pt->DstBlend, pt->id);
 
         particle_batch_textured = pt->drawtype != pd_spark && pt->drawtype != pd_sparkray;
         switch (pt->drawtype) {

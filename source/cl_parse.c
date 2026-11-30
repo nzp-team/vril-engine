@@ -1374,7 +1374,7 @@ void CL_ParseServerMessage (void)
 
 			if (i == STAT_VIEWMODEL2_SPIN) {
 				if (cl.stats[i] > 0 && value > 0)
-					cl.viewmodel2_angle = fmod(cl.viewmodel2_angle + (cl.time - cl.viewmodel2_spin_time) * (cl.stats[i] - 1), 360.0);
+					cl.viewmodel2_angle = fmod((double)cl.viewmodel2_angle + (cl.time - cl.viewmodel2_spin_time) * (cl.stats[i] - 1), 360.0);
 				else
 					cl.viewmodel2_angle = 0;
 				cl.viewmodel2_spin_time = cl.time;

@@ -84,6 +84,7 @@ R_DrawAliasBatch(const alias_batch_t * batch)
         typedef struct { int uv, xyz;
         } packed_vertex_t;
         const int * commands = batch->commands;
+        const unsigned short * remap = batch->remap;
         const trivertx_t * pose1 = batch->pose1, * pose2 = batch->pose2;
         packed_vertex_t * output = NULL;
         int count, output_index = 0;
@@ -101,11 +102,13 @@ R_DrawAliasBatch(const alias_batch_t * batch)
                 continue;
             }
             for (i = 0; i < count; ++i) {
+                int vertex = remap ? *remap++ : i;
+
                 output[output_index].uv    = *commands++;
-                output[output_index++].xyz = ((const int *) pose1[i].v)[0];
+                output[output_index++].xyz = ((const int *) pose1[vertex].v)[0];
                 if (pose2) {
                     output[output_index].uv    = commands[-1];
-                    output[output_index++].xyz = ((const int *) pose2[i].v)[0];
+                    output[output_index++].xyz = ((const int *) pose2[vertex].v)[0];
                 }
             }
             if (pose2) {
@@ -114,9 +117,11 @@ R_DrawAliasBatch(const alias_batch_t * batch)
             }
             Hyena_DrawPacked(mode, HYE_PACKED_UV_SHORT | HYE_PACKED_XYZ_BYTE, pose2 ? 2 : 1, count,
               &output[output_index - count * (pose2 ? 2 : 1)], NULL, 0);
-            pose1 += count;
-            if (pose2)
-                pose2 += count;
+            if (!remap) {
+                pose1 += count;
+                if (pose2)
+                    pose2 += count;
+            }
         }
         return;
     }
@@ -356,7 +361,7 @@ R_BuildAliasBatch(
 } /* R_BuildAliasBatch */
 
 void
-R_DrawAliasCommands(const int * commands, const trivertx_t * pose1, const trivertx_t * pose2, float blend,
+R_DrawAliasCommands(const int * commands, const unsigned short * remap, const trivertx_t * pose1, const trivertx_t * pose2, float blend,
   qboolean packed_static, int command_words)
 {
     alias_batch_t batch;
@@ -364,6 +369,7 @@ R_DrawAliasCommands(const int * commands, const trivertx_t * pose1, const triver
     memset(&batch, 0, sizeof(batch));
     batch.key           = commands;
     batch.commands      = commands;
+    batch.remap         = remap;
     batch.pose1         = pose1;
     batch.pose2         = pose2;
     batch.blend         = blend;

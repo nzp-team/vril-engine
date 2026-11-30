@@ -291,7 +291,7 @@ void R_DrawAliasGeometry(aliashdr_t *header, const trivertx_t *first, const triv
         (const unsigned short *)((const byte *)header + header->command_remap) : NULL;
     hyena_morph_mesh_t mesh;
     if (header->command_words) {
-        R_DrawAliasCommands(commands + 1, first, second, blend, header->numposes <= 1, header->command_words);
+        R_DrawAliasCommands(commands + 1, remap, first, second, blend, header->numposes <= 1, header->command_words);
         return;
     }
     mesh.key = header->model;
@@ -823,7 +823,7 @@ static void R_AliasTransform(entity_t *entity, aliashdr_t *header, qboolean limb
     int axis;
     R_RotateForEntity(entity, 0, limb ? entity->scale : ENTSCALE_DEFAULT);
     if (entity == &cl.viewent2 && cl.stats[STAT_VIEWMODEL2_SPIN] > 0) {
-        float angle = cl.viewmodel2_angle + (cl.time - cl.viewmodel2_spin_time) * (cl.stats[STAT_VIEWMODEL2_SPIN] - 1);
+        float angle = (double)cl.viewmodel2_angle + (cl.time - cl.viewmodel2_spin_time) * (cl.stats[STAT_VIEWMODEL2_SPIN] - 1);
         Hyena_MatrixTranslate(0, header->eyeposition[1], header->eyeposition[2]);
         Hyena_MatrixRotate(angle, 1, 0, 0);
         Hyena_MatrixTranslate(0, -header->eyeposition[1], -header->eyeposition[2]);
