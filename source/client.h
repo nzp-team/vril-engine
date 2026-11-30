@@ -173,7 +173,8 @@ typedef struct
 // information for local display
 	int			stats[MAX_CL_STATS];	// health, etc
 	int			perks;			// Perk icons.
-	int			progress_bar;			// Perk icons.
+	int			progress_bar;
+	char		progress_label[64];
 	float	item_gettime[32];	// cl.time of aquiring item, for blinking
 	float		faceanimtime;	// use anim frame if cl.time < this
 
@@ -211,6 +212,15 @@ typedef struct
 	
 	int			intermission;	// don't change view angle, full screen, etc
 	int			completed_time;	// latched at intermission start
+	struct {
+		float start;
+		float duration;
+		vec3_t origin;
+		vec3_t angles;
+		vec3_t velocity;
+		vec3_t avelocity;
+	} gameover_camera;
+	double gameover_death_time;
 	
 	double		mtime[2];		// the timestamp of last two messages	
 	double		time;			// clients view of time, should be between
@@ -233,6 +243,7 @@ typedef struct
 	char		levelname[40];	// for display on solo scoreboard
 	int			viewentity;		// cl_entitites[cl.viewentity] = player
 	int			maxclients;
+	int			protocol;
 	int			gametype;
 
 // refresh related state
@@ -242,6 +253,8 @@ typedef struct
 	int			num_entities;	// held in cl_entities array
 	int			num_statics;	// held in cl_staticentities array
 	entity_t	viewent;			// the gun model
+	float       viewmodel2_angle;
+	double      viewmodel2_spin_time;
 	entity_t	viewent2;			// the second gun model
 
 	int			cdtrack, looptrack;	// cd audio
@@ -253,6 +266,8 @@ typedef struct
 	int 		equipment_highlight;
 	int 		equipment_block_buttons;
 	double 		equipment_name_until;
+	double 		underbarrel_hint_until;
+	char 		equipment_names[MAX_EQUIPMENT_TYPES][64];
 
 #ifdef QUAKE2
 // light level at player's position including dlights
@@ -336,6 +351,9 @@ void CL_Signon2 (void);
 void CL_Signon3 (void);
 void CL_Signon4 (void);
 
+void CL_ResetLocalSaveSession(void);
+void CL_SavePending(qboolean flush);
+void CL_ParseLocalSave(qboolean locker);
 void CL_Disconnect (void);
 void CL_Disconnect_f (void);
 void CL_NextDemo (void);
@@ -443,9 +461,16 @@ qboolean TraceLineN (vec3_t start, vec3_t end, vec3_t impact, vec3_t normal);
 
 // MARK: Equipment submenu
 
-#define 	EQUIPMENT_GRID_COLUMNS 3
+#define 	EQUIPMENT_GRID_COLUMNS 4
 #define 	EQUIPMENT_GRID_ROWS 2
-#define 	EQUIPMENT_ITEM_COUNT 2
+
+int CL_EquipmentSlots(void);
+int CL_EquipmentSelectedSlot(void);
+int CL_EquipmentItem(int slot);
+int CL_EquipmentFind(int item);
+int CL_EquipmentCount(int slot);
+qboolean CL_EquipmentOwned(int slot);
+qboolean CL_EquipmentCanSelect(int slot);
 
 qboolean 	CL_EquipmentKey(int key, qboolean down);
 void 		CL_EquipmentReset(void);

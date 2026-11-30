@@ -767,6 +767,8 @@ GetWeaponZoomAmount(void)
             return 20;
 
             break;
+        case W_M16:
+        case W_SKULL:
         case W_BAR:
         case W_WIDOW:
             return 30;

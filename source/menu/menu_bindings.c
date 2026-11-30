@@ -164,8 +164,8 @@ void Menu_Bindings_Draw (void)
         Menu_DrawButton(1, bindings_index++, "PRIMARY GRENADE", "", Menu_Bindings_SetBindListen);
         Menu_Bindings_PrintBindForCommand(1, "+grenade");
         
-        Menu_DrawButton(2, bindings_index++, "SECONDARY GRENADE", "", Menu_Bindings_SetBindListen);
-        Menu_Bindings_PrintBindForCommand(2, "impulse 33");
+        Menu_DrawButton(2, bindings_index++, "TACTICAL GRENADE", "", Menu_Bindings_SetBindListen);
+        Menu_Bindings_PrintBindForCommand(2, "+tactical");
 
         Menu_DrawButton(3, bindings_index++, "AIM DOWN SIGHTS", "", Menu_Bindings_SetBindListen);
         Menu_Bindings_PrintBindForCommand(3, "+aim");

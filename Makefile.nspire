@@ -30,6 +30,7 @@ COMMON_OBJS = 	source/platform/nspire/cd_nspire.c \
 		source/render/r_hud.c \
 		source/cl_input.c \
 		source/cl_main.c \
+		source/cl_save.c \
 		source/cl_parse.c \
 		source/cl_slist.c \
 		source/cl_tent.c \

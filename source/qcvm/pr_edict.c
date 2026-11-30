@@ -84,6 +84,7 @@ int	eval_gravity;
 int eval_idealpitch, eval_pitch_speed;
 int eval_path_direct_retry_time;
 int eval_is_using_mouse;
+int eval_equipment_hud[MAX_PLAYER_EQUIPMENT];
 
 // Half_life modes. Crow_bar
 int	eval_renderamt, eval_rendermode, eval_rendercolor;
@@ -105,6 +106,8 @@ void FindEdictFieldOffsets (void)
 	eval_gravity = FindFieldOffset ("gravity");
 	eval_path_direct_retry_time = FindFieldOffset ("path_direct_retry_time");
 	eval_is_using_mouse = FindFieldOffset ("is_using_mouse");
+	for (int i = 0; i < MAX_PLAYER_EQUIPMENT; i++)
+		eval_equipment_hud[i] = FindFieldOffset(va("equipment_hud[%d]", i));
 
     eval_idealpitch = FindFieldOffset ("idealpitch");
 	eval_pitch_speed = FindFieldOffset ("pitch_speed");

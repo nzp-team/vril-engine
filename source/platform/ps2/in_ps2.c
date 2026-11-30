@@ -206,8 +206,8 @@ void IN_PS2Poll(void)
 	static const struct { unsigned short mask; int game_key; int ui_key; int pressure; } dpad[] = {
 		{ PAD_UP, K_UPARROW, K_DPAD_UP, offsetof(struct padButtonStatus, up_p) },
 		{ PAD_DOWN, K_DOWNARROW, K_DPAD_DOWN, offsetof(struct padButtonStatus, down_p) },
-		{ PAD_LEFT, K_LEFTARROW, K_DPAD_LEFT, offsetof(struct padButtonStatus, left_p) },
-		{ PAD_RIGHT, K_RIGHTARROW, K_DPAD_RIGHT, offsetof(struct padButtonStatus, right_p) }
+		{ PAD_LEFT, K_DPAD_LEFT, K_DPAD_LEFT, offsetof(struct padButtonStatus, left_p) },
+		{ PAD_RIGHT, K_DPAD_RIGHT, K_DPAD_RIGHT, offsetof(struct padButtonStatus, right_p) }
 	};
 	unsigned short buttons = 0;
 	unsigned short game_dpad, ui_dpad;
@@ -244,8 +244,12 @@ void IN_PS2Poll(void)
 	game_dpad = key_dest == key_game ? buttons : 0;
 	ui_dpad = key_dest == key_game ? 0 : buttons;
 	for (i = 0; i < sizeof(dpad) / sizeof(dpad[0]); i++) {
-		Key_PressureEvent(dpad[i].game_key, (game_dpad & dpad[i].mask) != 0,
-			pressure ? ((const byte *)&pad)[dpad[i].pressure] : -1);
+		int value = pressure ? ((const byte *)&pad)[dpad[i].pressure] : -1;
+		if (dpad[i].game_key == dpad[i].ui_key) {
+			Key_PressureEvent(dpad[i].game_key, (buttons & dpad[i].mask) != 0, value);
+			continue;
+		}
+		Key_PressureEvent(dpad[i].game_key, (game_dpad & dpad[i].mask) != 0, value);
 		if ((ui_dpad ^ old_ui_dpad) & dpad[i].mask)
 			Key_Event(dpad[i].ui_key, (ui_dpad & dpad[i].mask) != 0);
 	}

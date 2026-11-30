@@ -719,7 +719,7 @@ void PF_sound (void)
 	if (!isfinite(soundflags) || soundflags < 0 || soundflags > 65535)
 		PR_RunError ("sound: invalid flags");
 	
-	flags = (int)soundflags & (SOUNDFLAG_FOLLOW | SOUNDFLAG_NODISTANCE);
+	flags = (int)soundflags & (SOUNDFLAG_FOLLOW | SOUNDFLAG_NODISTANCE | SOUNDFLAG_KEEP_INAUDIBLE);
 
 	if (volume < 0 || volume > 255)
 		Sys_Error ("volume = %i", volume);
@@ -1559,6 +1559,11 @@ void PF_vtos (void)
 	sprintf (pr_string_temp, "'%5.1f %5.1f %5.1f'",
 		(double)G_VECTOR(OFS_PARM0)[0], (double)G_VECTOR(OFS_PARM0)[1], (double)G_VECTOR(OFS_PARM0)[2]);
 	G_INT(OFS_RETURN) = PR_SetString(pr_string_temp);
+}
+
+static void PF_etof (void)
+{
+	G_FLOAT(OFS_RETURN) = G_EDICTNUM(OFS_PARM0);
 }
 
 void PF_etos (void)
@@ -2447,6 +2452,28 @@ qboolean TraceMoveToGoal(vec3_t start, vec3_t goal, edict_t *ent, vec3_t result)
 	return TraceMoveInternal(start, ai_hull_mins, ai_hull_maxs, result, MOVE_NOMONSTERS, ent, false, NULL);
 }
 
+static qboolean PathfindCanReachApproach(vec3_t start, vec3_t goal, edict_t *actor)
+{
+	float remaining = -1;
+	if (TraceMoveInternal(start, ai_hull_mins, ai_hull_maxs, goal, MOVE_NOMONSTERS, actor, false, &remaining))
+		return true;
+
+	if (remaining < 0 || remaining > 40)
+		return false;
+
+	vec3_t direction, approach;
+	VectorSubtract(start, goal, direction);
+	direction[2] = 0;
+	float distance = VectorNormalize(direction);
+	if (distance < 1)
+		return false;
+
+	VectorMA(goal, fminf(distance, 32), direction, approach);
+	trace_t sight = SV_Move(approach, vec3_origin, vec3_origin, goal, MOVE_NOMONSTERS, actor);
+	return !sight.startsolid && sight.fraction == 1 &&
+		TraceMoveInternal(start, ai_hull_mins, ai_hull_maxs, approach, MOVE_NOMONSTERS, actor, false, NULL);
+}
+
 static qboolean PathfindDirectToGoal(vec3_t start, vec3_t goal, edict_t *ent, vec3_t result)
 {
 	int entnum = NUM_FOR_EDICT(ent);
@@ -2522,7 +2549,9 @@ static void PathfindTargetOrigin(edict_t *target, vec3_t origin)
 {
 	VectorCopy(target->v.origin, origin);
 
-	if (((int)target->v.flags & FL_ONGROUND) || strcmp(PR_GetString(target->v.classname), "player"))
+	const char *classname = PR_GetString(target->v.classname);
+
+	if (((int)target->v.flags & FL_ONGROUND) || strcmp(classname, "player"))
 		return;
 
 	vec3_t down;
@@ -2552,7 +2581,11 @@ void PF_can_walk_to_enemy(void)
 	if (enemy == sv.edicts || enemy->free || !PathfindDirectAllowed(ent))
 		return;
 
-	PathfindTargetOrigin(enemy, goal);
+	if (pr_argc > 1) {
+		VectorCopy(G_VECTOR(OFS_PARM1), goal);
+	} else {
+		PathfindTargetOrigin(enemy, goal);
+	}
 	G_FLOAT(OFS_RETURN) = PathfindDirectToGoal(ent->v.origin, goal, ent, approach);
 }
 
@@ -2577,7 +2610,7 @@ qboolean ofs_tracebox(vec3_t start, vec3_t mins, vec3_t maxs, vec3_t end, int ty
 // Returns the clsoest waypoint to an entity that the entity can walk to
 // Sorts all waypoints by distance, returns first waypoint we can tracebox to
 //
-static int get_closest_waypoint(vec3_t goal, edict_t *actor) {
+static int get_closest_waypoint(vec3_t goal, edict_t *actor, qboolean check_only) {
 	const int waypoint_count = n_waypoints;
 
 	if (waypoint_count <= 0)
@@ -2586,7 +2619,7 @@ static int get_closest_waypoint(vec3_t goal, edict_t *actor) {
 	if (waypoint_count > MAX_WAYPOINTS)
 		Sys_Error("Invalid waypoint count: %d", waypoint_count);
 
-	if (pathfind_geometry_valid) {
+	if (!check_only && pathfind_geometry_valid) {
 		for (int i = 0; i < 8; i++) {
 			if (pathfind_goals[i].valid && pathfind_goals[i].geometry_revision == pathfind_geometry_revision && pathfind_goals[i].gate_revision == pathfind_gate_revision && VectorCompare(pathfind_goals[i].origin, goal))
 				return pathfind_goals[i].waypoint;
@@ -2631,13 +2664,14 @@ static int get_closest_waypoint(vec3_t goal, edict_t *actor) {
 		if (!WaypointGroundOrigin(waypoint_idx, actor, origin))
 			continue;
 
-		if (TraceMoveToGoal(origin, goal, actor, approach)) {
+		if (check_only ? PathfindCanReachApproach(origin, goal, actor)
+			: TraceMoveToGoal(origin, goal, actor, approach)) {
 			best_waypoint_idx = waypoint_idx;
 			break;
 		}
 	}
 
-	if (pathfind_geometry_valid) {
+	if (!check_only && pathfind_geometry_valid) {
 		int slot = pathfind_goal_index++ % 8;
 		pathfind_goals[slot].valid = true;
 		VectorCopy(goal, pathfind_goals[slot].origin);
@@ -2893,17 +2927,25 @@ void Do_Pathfind (void) {
 	edict_t * zombie = G_EDICT(OFS_PARM0);
 	edict_t * ent = G_EDICT(OFS_PARM1);
 	vec3_t approach, goal;
-	PathfindTargetOrigin(ent, goal);
+	if (pr_argc > 4) {
+		VectorCopy(G_VECTOR(OFS_PARM4), goal);
+	} else {
+		PathfindTargetOrigin(ent, goal);
+	}
 	waypoint_origin_actor = zombie;
+	qboolean check_only = pr_argc > 3 && G_FLOAT(OFS_PARM3);
 	qboolean direct_allowed = PathfindDirectAllowed(zombie);
+	qboolean direct = check_only
+		? PathfindCanReachApproach(zombie->v.origin, goal, zombie)
+		: direct_allowed && PathfindDirectToGoal(zombie->v.origin, goal, zombie, approach);
 
-	if (direct_allowed && PathfindDirectToGoal(zombie->v.origin, goal, zombie, approach)) {
+	if (direct) {
 		G_FLOAT(OFS_RETURN) = -1;
 		waypoint_origin_actor = NULL;
 		return;
 	}
 
-	if (!direct_allowed)
+	if (check_only || !direct_allowed)
 		PathfindPrepareGeometry(zombie);
 
 	if(developer.value == 3) {
@@ -2916,9 +2958,9 @@ void Do_Pathfind (void) {
 		Con_Printf("Finding goal waypoint\n");
 	}
 
-	int goal_waypoint = get_closest_waypoint(goal, zombie);
+	int goal_waypoint = get_closest_waypoint(goal, zombie, check_only);
 
-	if (pr_argc > 2 && G_FLOAT(OFS_PARM2) && PathfindCanKeepRoute(zombie, ent, goal_waypoint)) {
+	if (!check_only && pr_argc > 2 && G_FLOAT(OFS_PARM2) && PathfindCanKeepRoute(zombie, ent, goal_waypoint)) {
 		G_FLOAT(OFS_RETURN) = 2;
 		waypoint_origin_actor = NULL;
 		return;
@@ -2938,6 +2980,12 @@ void Do_Pathfind (void) {
 	int path_found = sv_way_pathfind(-1, goal_waypoint);
 	pathfind_entries = NULL;
 	pathfind_actor = NULL;
+
+	if (check_only) {
+		G_FLOAT(OFS_RETURN) = path_found != 0;
+		waypoint_origin_actor = NULL;
+		return;
+	}
 
 	if (path_found)
 		start_waypoint = process_list[process_list_length - 1];
@@ -3114,7 +3162,11 @@ static void Get_Next_Waypoint_Internal(qboolean first_point)
 	zombie_ai *path = NULL;
 
 	VectorCopy(G_VECTOR(OFS_PARM1), start);
-	PathfindTargetOrigin(goal, goal_origin);
+	if (pr_argc > 4) {
+		VectorCopy(G_VECTOR(OFS_PARM4), goal_origin);
+	} else {
+		PathfindTargetOrigin(goal, goal_origin);
+	}
 	VectorCopy(goal_origin, G_VECTOR(OFS_RETURN));
 
 	for (int i = 0; i < MAX_AI_COUNT; i++) {
@@ -3626,12 +3678,11 @@ void PR_CheckEmptyString (char *s)
 
 char* PR_CopyToZoneIfTempString (char *s)
 {
-	// shpuld: if parm0 address == temp string address then we're trying to precache temp string.
-	// trying to precache temp string potentially breaks future precaches, so copy contents to zone.
-	if (s == pr_string_temp)
-	{
+	uintptr_t address = (uintptr_t)s;
+	uintptr_t sprintf_base = (uintptr_t)pr_sprintf_buffers;
+
+	if (s == pr_string_temp || address - sprintf_base < sizeof(pr_sprintf_buffers))
 		return PR_ZoneString(s);
-	}
 	return s;
 }
 
@@ -4214,6 +4265,11 @@ void PF_WriteAngle (void)
 	MSG_WriteAngle (WriteDest(), G_FLOAT(OFS_PARM1));
 }
 
+void PF_WriteFloat (void)
+{
+	MSG_WriteFloat (WriteDest(), G_FLOAT(OFS_PARM1));
+}
+
 void PF_WriteCoord (void)
 {
 	MSG_WriteCoord (WriteDest(), G_FLOAT(OFS_PARM1));
@@ -4366,7 +4422,7 @@ void PF_HUDToast(void)
 	MSG_WriteString(&sv.reliable_datagram, (char *)text);
 }
 
-#define MAX_HUD_CONFIGS 36
+#define MAX_HUD_CONFIGS 43
 static char pr_hudconfig[MAX_HUD_CONFIGS][64];
 static qboolean pr_hudconfig_set[MAX_HUD_CONFIGS];
 
@@ -4504,30 +4560,32 @@ nzp_screenflash(target, color, duration, type)
 */
 void PF_ScreenFlash(void)
 {
-	client_t	*client;
+	sizebuf_t	*message;
 	int			entnum;
 	int 		color, duration, type;
+	float		seconds = G_FLOAT(OFS_PARM2);
 
 	entnum = G_EDICTNUM(OFS_PARM0);
 	color = G_FLOAT(OFS_PARM1);
-	duration = G_FLOAT(OFS_PARM2);
+	duration = seconds;
 	type = G_FLOAT(OFS_PARM3);
 
-	// Specified world, or something. Send to everyone.
-	if (entnum < 1 || entnum > svs.maxclients) {
-		MSG_WriteByte(&sv.reliable_datagram, svc_screenflash);
-		MSG_WriteByte(&sv.reliable_datagram, color);
-		MSG_WriteByte(&sv.reliable_datagram, duration);
-		MSG_WriteByte(&sv.reliable_datagram, type);
-	} 
-	// Send to specific user
-	else {
-		client = &svs.clients[entnum-1];
-		MSG_WriteByte (&client->message, svc_screenflash);
-		MSG_WriteByte (&client->message, color);
-		MSG_WriteByte (&client->message, duration);
-		MSG_WriteByte (&client->message, type);
+	if (seconds > 0 && seconds < 1) {
+		duration = (int)(seconds * 100 + 0.5f);
+		if (!duration)
+			duration = 1;
+		type |= SCREENFLASH_CENTISECONDS;
 	}
+
+	if (entnum >= 1 && entnum <= svs.maxclients)
+		message = &svs.clients[entnum - 1].message;
+	else
+		message = &sv.reliable_datagram;
+
+	MSG_WriteByte(message, svc_screenflash);
+	MSG_WriteByte(message, color);
+	MSG_WriteByte(message, duration);
+	MSG_WriteByte(message, type);
 }
 
 /*
@@ -4937,14 +4995,12 @@ ebfs_builtin_t pr_ebfs_builtins[] =
 
 	{ 106, "NVS_InitSVCMsg", PF_NVS_InitSVCMsg },	// 2000-05-02 NVS SVC by Maddes
 
-	{ 107, "WriteFloat", PF_WriteFloat },	// 2001-09-16 New BuiltIn Function: WriteFloat() by Maddes
-
-	{ 108, "etof", PF_etof },	// 2001-09-25 New BuiltIn Function: etof() by Maddes
-
 	{ 109, "ftoe", PF_ftoe },	// 2001-09-25 New BuiltIn Function: ftoe() by Maddes
 */
 
   	{ 103, "cvar_string", PF_cvar_string },
+	{ 107, "WriteFloat", PF_WriteFloat },
+	{ 108, "etof", PF_etof },
 
 // 2001-09-20 QuakeC file access by FrikaC/Maddes  start
 // not implemented yet

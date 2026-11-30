@@ -27,6 +27,7 @@ COMMON_OBJS =	\
 	source/cl_demo.o \
 	source/cl_input.o \
 	source/cl_main.o \
+	source/cl_save.o \
 	source/cl_parse.o \
 	source/cl_tent.o \
 	source/cl_slist.o \

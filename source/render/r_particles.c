@@ -164,6 +164,7 @@ typedef struct particle_s {
     byte                 hit;
     byte                 texindex;
     byte                 bounces;
+    unsigned int         cherry_pulse;
 } particle_t;
 
 typedef struct particle_type_s {
@@ -722,6 +723,7 @@ R_InitParticles(void)
         _p->growth     = 0;                     \
         _p->rotspeed   = 0;                   \
         _p->texindex   = (rand() % particle_textures[_pt->texture].components);   \
+        _p->cherry_pulse = 0;                                      \
         _p->bounces    = 0;                    \
         VectorCopy(_color, _p->color);
 
@@ -1141,10 +1143,50 @@ AddParticleTrail(part_type_t type, vec3_t start, vec3_t end, float size, float t
     }
 } /* AddParticleTrail */
 
+static struct {
+    vec3_t origin;
+    float radius;
+    double start;
+    double next_burst;
+    int owner;
+    float foot_offset;
+    unsigned int pulse;
+} electric_cherry[16];
+static unsigned int electric_cherry_pulse;
+
+void
+R_ElectricCherry(vec3_t origin, float radius, int owner, float foot_offset)
+{
+    int i, slot = 0;
+
+    if (radius <= 0 || radius > 512)
+        return;
+
+    for (i = 0; i < sizeof(electric_cherry) / sizeof(electric_cherry[0]); i++) {
+        if (!electric_cherry[i].radius) {
+            slot = i;
+            break;
+        }
+        if (electric_cherry[i].start < electric_cherry[slot].start)
+            slot = i;
+    }
+
+    VectorCopy(origin, electric_cherry[slot].origin);
+    electric_cherry[slot].origin[2] += 1.0f;
+    electric_cherry[slot].radius = radius;
+    electric_cherry[slot].owner = owner;
+    electric_cherry[slot].foot_offset = foot_offset + 1.0f;
+    electric_cherry[slot].pulse = ++electric_cherry_pulse;
+    electric_cherry[slot].start = cl.time;
+    electric_cherry[slot].next_burst = cl.time;
+}
+
 void
 R_ClearParticles(void)
 {
     int i;
+
+    memset(electric_cherry, 0, sizeof(electric_cherry));
 
     if (!qmb_initialized)
         return;
@@ -1495,6 +1537,166 @@ DRAW_PARTICLE_BILLBOARD(particle_texture_t * ptex, particle_t * p, vec3_t * coor
     }
 }
 
+static void
+R_MoveElectricCherry(int slot)
+{
+    vec3_t position, delta;
+    int owner = electric_cherry[slot].owner;
+    unsigned int pulse = electric_cherry[slot].pulse;
+    particle_t *p;
+
+    if (owner <= 0 || owner >= cl.num_entities || !cl_entities[owner].model)
+        return;
+
+    VectorCopy(cl_entities[owner].origin, position);
+    position[2] += electric_cherry[slot].foot_offset;
+    VectorSubtract(position, electric_cherry[slot].origin, delta);
+    if (VectorCompare(position, electric_cherry[slot].origin))
+        return;
+    VectorCopy(position, electric_cherry[slot].origin);
+
+    for (p = particle_types[particle_type_index[p_lightningbeam]].start; p; p = p->next) {
+        if (p->cherry_pulse == pulse) {
+            VectorAdd(p->org, delta, p->org);
+            VectorAdd(p->endorg, delta, p->endorg);
+        }
+    }
+    for (p = particle_types[particle_type_index[p_glow]].start; p; p = p->next) {
+        if (p->cherry_pulse == pulse)
+            VectorAdd(p->org, delta, p->org);
+    }
+}
+
+static void
+R_ElectricCherryBurst(const vec3_t origin, float radius, float fade, qboolean emit_sparks, unsigned int pulse)
+{
+    byte core[4] = {210, 232, 255, (byte)(255 * fade)};
+    byte glow[4] = {99, 118, 255, (byte)(115 * fade)};
+    byte spark[4] = {170, 220, 255, 255};
+    float heading = (rand() % 360) * (M_PI / 180.0f);
+    int i, j, arcs = 8;
+
+    for (i = 0; i < arcs; i++) {
+        vec3_t start, end;
+        float angle = heading + (i * 360.0f / arcs + rand() % 25 - 12) * (M_PI / 180.0f);
+        float dx = cosf(angle), dy = sinf(angle);
+        float reach = CLAMP(14.0f, radius * 0.22f, 30.0f) + rand() % 8;
+        float height = 38 + rand() % 46;
+        float lifetime = 0.07f + (rand() % 6) * 0.01f;
+
+        VectorSet(start, origin[0] + dx * 3, origin[1] + dy * 3, origin[2] + 4);
+        for (j = 1; j <= 6; j++) {
+            float fraction = j / 6.0f;
+            float offset = (rand() % 13 - 6) * fraction;
+            float lean = 3 + fraction * reach;
+            end[0] = origin[0] + dx * lean - dy * offset;
+            end[1] = origin[1] + dy * lean + dx * offset;
+            end[2] = origin[2] + 4 + height * fraction + rand() % 5;
+            particle_t *p = AddParticle(p_lightningbeam, start, 1, 46, lifetime, glow, end);
+            if (p)
+                p->cherry_pulse = pulse;
+            p = AddParticle(p_lightningbeam, start, 1, 30, lifetime, core, end);
+            if (p)
+                p->cherry_pulse = pulse;
+            VectorCopy(end, start);
+        }
+    }
+
+    if (!emit_sparks)
+        return;
+
+    for (i = 0; i < 112; i++) {
+        vec3_t point, velocity;
+        float angle = (rand() % 360) * (M_PI / 180.0f);
+        float distance = CLAMP(16.0f, radius * 0.45f, 65.0f) * (rand() % 100) * 0.01f;
+        float dx = cosf(angle), dy = sinf(angle);
+
+        point[0] = origin[0] + dx * distance;
+        point[1] = origin[1] + dy * distance;
+        point[2] = origin[2] + 5 + rand() % 30;
+        velocity[0] = dx * (12 + rand() % 28);
+        velocity[1] = dy * (12 + rand() % 28);
+        velocity[2] = 85 + rand() % 80;
+        particle_t *p = AddParticle(p_glow, point, 1, 1.6f + (rand() % 8) * 0.18f, 0.30f + (rand() % 65) * 0.01f, spark, velocity);
+        if (p)
+            p->cherry_pulse = pulse;
+    }
+}
+
+static void
+R_DrawElectricCherry(void)
+{
+    int i, j;
+    qboolean drawing = false;
+
+    for (i = 0; i < sizeof(electric_cherry) / sizeof(electric_cherry[0]); i++) {
+        const float * origin = electric_cherry[i].origin;
+        float age, fade, growth, radius, inner, crest;
+        byte color[4] = {70, 225, 255, 0};
+
+        if (!electric_cherry[i].radius)
+            continue;
+        age = particle_time - electric_cherry[i].start;
+        if (age < 0)
+            continue;
+        if (age >= 1.15f) {
+            electric_cherry[i].radius = 0;
+            continue;
+        }
+
+        R_MoveElectricCherry(i);
+        fade = fmaxf(0.0f, 1 - age / 0.64f);
+        growth = fmaxf(0.0f, 1 - age / 0.27f);
+        growth *= growth;
+        radius = electric_cherry[i].radius * (0.82f - 0.64f * growth);
+        inner = radius * 0.80f;
+        crest = radius * 0.96f;
+
+        if (!cl.paused && age < 1.05f && particle_time >= electric_cherry[i].next_burst) {
+            R_ElectricCherryBurst(origin, electric_cherry[i].radius, 1 - age * 0.78f, electric_cherry[i].next_burst == electric_cherry[i].start, electric_cherry[i].pulse);
+            electric_cherry[i].next_burst = particle_time + 0.075 + (rand() % 7) * 0.01;
+        }
+
+        if (fade <= 0)
+            continue;
+
+        if (!drawing) {
+            drawing = true;
+            particle_batch_textured = false;
+            Hyena_SetBlendFunction(HYE_SRC_ALPHA, HYE_ONE_MINUS_SRC_ALPHA);
+            Hyena_DisableCapability(HYE_TEXTURE_2D);
+            Hyena_DisableCapability(HYE_CULL_FACE);
+        }
+
+        color[3] = 180 * fade;
+        for (j = 0; j < 40; j++) {
+            float a = j * (2 * M_PI / 40);
+            float b = (j + 1) * (2 * M_PI / 40);
+            float ax = cosf(a), ay = sinf(a), bx = cosf(b), by = sinf(b);
+            hyena_colored_vertex_t * vertices = R_ReserveParticleFan(4, color);
+
+            R_ParticlePosition(vertices, origin[0] + inner * ax, origin[1] + inner * ay, origin[2]);
+            R_ParticlePosition(vertices + 1, origin[0] + crest * ax, origin[1] + crest * ay, origin[2]);
+            R_ParticlePosition(vertices + 2, origin[0] + crest * bx, origin[1] + crest * by, origin[2]);
+            R_ParticlePosition(vertices + 3, origin[0] + inner * bx, origin[1] + inner * by, origin[2]);
+            vertices[0].color[3] = vertices[3].color[3] = 18 * fade;
+
+            vertices = R_ReserveParticleFan(4, color);
+            R_ParticlePosition(vertices, origin[0] + crest * ax, origin[1] + crest * ay, origin[2]);
+            R_ParticlePosition(vertices + 1, origin[0] + radius * ax, origin[1] + radius * ay, origin[2]);
+            R_ParticlePosition(vertices + 2, origin[0] + radius * bx, origin[1] + radius * by, origin[2]);
+            R_ParticlePosition(vertices + 3, origin[0] + crest * bx, origin[1] + crest * by, origin[2]);
+            vertices[1].color[3] = vertices[2].color[3] = 45 * fade;
+        }
+    }
+
+    if (drawing) {
+        R_FlushParticleBatch();
+        Hyena_EnableCapability(HYE_CULL_FACE);
+        Hyena_EnableCapability(HYE_TEXTURE_2D);
+    }
+}
+
 void
 R_DrawParticles(void)
 {
@@ -1526,6 +1728,8 @@ R_DrawParticles(void)
     Hyena_EnableCapability(HYE_BLEND);
     Hyena_SetTextureMode(HYE_MODULATE);
     Hyena_SetShadeMode(HYE_SMOOTH);
+
+    R_DrawElectricCherry();
 
     for (i = 0; i < num_particletypes; i++) {
         pt = &particle_types[i];
@@ -2137,6 +2341,7 @@ pap_detr(int weapon)
         case W_GIBS:
         case W_SAMURAI:
         case W_AFTERBURNER:
+        case W_SKULL:
         case W_SPATZ:
         case W_SNUFF:
         case W_BORE:

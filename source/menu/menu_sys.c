@@ -57,7 +57,7 @@ image_t Menu_GetConfirmIcon(void)
 }
 
 // Set stock map attributes
-StockMaps   stock_maps[8] = {
+StockMaps   stock_maps[9] = {
 	[0] = { .bsp_name = "ndu", .category = MAP_CATEGORY_WAW, .array_index = 0 },
 	[1] = { .bsp_name = "nzp_warehouse2", .category = MAP_CATEGORY_NZP, .array_index = 0 },
 	[2] = { .bsp_name = "nzp_xmas2", .category = MAP_CATEGORY_NZP, .array_index = 0 },
@@ -65,7 +65,8 @@ StockMaps   stock_maps[8] = {
 	[4] = { .bsp_name = "christmas_special", .category = MAP_CATEGORY_NZPBETA, .array_index = 0 },
 	[5] = { .bsp_name = "lexi_house", .category = MAP_CATEGORY_BLACKOPSDS, .array_index = 0 },
 	[6] = { .bsp_name = "lexi_temple", .category = MAP_CATEGORY_BLACKOPSDS, .array_index = 0 },
-	[7] = { .bsp_name = "lexi_overlook", .category = MAP_CATEGORY_BLACKOPSDS, .array_index = 0 }
+	[7] = { .bsp_name = "lexi_overlook", .category = MAP_CATEGORY_BLACKOPSDS, .array_index = 0 },
+	[8] = { .bsp_name = "lexi_facility", .category = MAP_CATEGORY_BLACKOPSDS, .array_index = 0 }
 };
 
 // Strip new line for windows and linux (not really a newline but eh)

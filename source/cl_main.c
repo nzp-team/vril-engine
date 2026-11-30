@@ -140,6 +140,7 @@ CL_ClearState
 */
 void CL_ClearState (void)
 {
+	CL_ResetLocalSaveSession();
 	CL_EquipmentReset();
 	if (!sv.active)
 		Host_ClearMemory ();
@@ -176,6 +177,8 @@ This is also called on Host_Error, so it shouldn't cause any errors
 */
 void CL_Disconnect (void)
 {
+	CL_SavePending(true);
+	CL_ResetLocalSaveSession();
 	CL_EquipmentReset();
 // stop sounds (especially looping!)
 	S_StopAllSounds (true);
@@ -1039,6 +1042,8 @@ void CL_SendCmd (void)
 {
 	usercmd_t		cmd;
 	float		move_limit, move_speed;
+
+	CL_SavePending(false);
 
 	if (cls.state != ca_connected)
 		return;

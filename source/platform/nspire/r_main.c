@@ -627,7 +627,7 @@ void R_DrawViewModel_ (void)
 	if (!r_drawviewmodel.value || r_fov_greater_than_90)
 		return;
 
-	if (cl.stats[STAT_HEALTH] <= 0)
+	if (cl.stats[STAT_HEALTH] <= 0 && cl.stats[STAT_GAMEOVER] != GAMEOVER_DEATH)
 		return;
 
 	currententity = &cl.viewent;

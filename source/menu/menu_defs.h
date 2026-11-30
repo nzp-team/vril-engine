@@ -214,7 +214,7 @@ typedef struct
     int 	array_index;
 } StockMaps;
 
-extern StockMaps        stock_maps[8];
+extern StockMaps        stock_maps[9];
 extern int 			    num_stock_maps;
 
 // Different categories for maps
@@ -283,7 +283,7 @@ void Menu_DrawCustomBackground (qboolean draw_images);
 void Menu_DrawTitle (char *title_name, int color);
 void Menu_DrawButton (int order, int button_index, char* button_name, char* button_summary, void *on_activate);
 void Menu_DrawGreyButton (int order, char* button_name);
-void Menu_DrawMapButton (int order, int button_index, int usermap_index, int map_category, char* bsp_name, void *on_activate);
+void Menu_DrawMapButton (int order, int button_index, int index, int map_category, void *on_activate);
 void Menu_DrawBioButton (int order, int button_index, char* name, char* map, int portrait, vec2_t portrait_coords, void *on_activate);
 void Menu_DrawOptionButton(int order, char* selection_name);
 #ifdef PLATFORM_USES_GENERIC_GLYPHS

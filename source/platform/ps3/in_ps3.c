@@ -99,8 +99,8 @@ static const struct {
     { 2, PAD_CTRL_R3, K_RTHUMB, -1 },
     { 2, PAD_CTRL_UP, K_UPARROW, 10 },
     { 2, PAD_CTRL_DOWN, K_DOWNARROW, 11 },
-    { 2, PAD_CTRL_LEFT, K_LEFTARROW, 9 },
-    { 2, PAD_CTRL_RIGHT, K_RIGHTARROW, 8 },
+    { 2, PAD_CTRL_LEFT, K_DPAD_LEFT, 9 },
+    { 2, PAD_CTRL_RIGHT, K_DPAD_RIGHT, 8 },
     { 3, PAD_CTRL_CROSS, K_BOTTOMFACE, 14 },
     { 3, PAD_CTRL_CIRCLE, K_RIGHTFACE, 13 },
     { 3, PAD_CTRL_SQUARE, K_LEFTFACE, 15 },
@@ -274,7 +274,7 @@ Sys_SendKeyEvents(void)
     int open_keyboard = selected && !select_down;
     select_down = selected;
 
-    if (open_keyboard) {
+    if (open_keyboard && key_dest != key_game) {
         IN_OpenOSKeyboard();
 
         if (PS3_OSKActive())
@@ -289,7 +289,7 @@ Sys_SendKeyEvents(void)
 
         qboolean down = (pad.button[buttons[i].word] & buttons[i].mask) != 0;
 
-        if (i >= 4 && i < 8) {
+        if (i >= 4 && i < 8 && buttons[i].key != K_DPAD_RIGHT && buttons[i].key != K_DPAD_LEFT) {
             static const int ui_keys[] = { K_DPAD_UP, K_DPAD_DOWN, K_DPAD_LEFT, K_DPAD_RIGHT };
             unsigned bit     = 1u << (i - 4);
             qboolean ui_down = down && key_dest != key_game;

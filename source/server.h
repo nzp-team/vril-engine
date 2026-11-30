@@ -103,6 +103,7 @@ typedef struct client_s
 	float			spawn_parms[NUM_SPAWN_PARMS];
 
 // client known data for deltas
+	int				old_equipment_hud[MAX_PLAYER_EQUIPMENT];
 	int				old_points;
 	int				old_kills;
 	int				old_headshots;
@@ -140,6 +141,7 @@ typedef struct client_s
 #define	SOLID_SLIDEBOX			3		// touch on edge, but not an onground
 #define	SOLID_BSP				4		// bsp clip, touch on edge, block
 #define	SOLID_CORPSE			5		// traceable and walkthrought
+#define	SOLID_TRACE				6		// point traces only
 
 // edict->deadflag values
 #define	DEAD_NO					0
@@ -226,6 +228,7 @@ void SV_Physics (void);
 qboolean SV_CheckBottom (edict_t *ent);
 qboolean SV_movestep (edict_t *ent, vec3_t move, qboolean relink);
 
+void SV_WriteEquipmentStats(client_t *client, qboolean force);
 void SV_WriteClientdataToMessage (edict_t *ent, sizebuf_t *msg);
 
 void SV_MoveToGoal (void);

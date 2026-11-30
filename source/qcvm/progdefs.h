@@ -121,6 +121,7 @@ typedef struct
 	float 		button7;
 	float 		button8;
 	float 		button9;
+	float		button_tactical;
 	float		impulse;
 	float		fixangle;
 	vec3_t		v_angle;
@@ -155,8 +156,7 @@ typedef struct
 	string_t	noise1;
 	string_t	noise2;
 	string_t	noise3;
-	float		x2_icon;
-	float		insta_icon;
+	float		powerup_icons;
 	vec3_t 		ADS_Offset;
 	vec3_t  	Flash_Offset;
 	float   	Flash_Size;

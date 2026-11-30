@@ -32,6 +32,9 @@ image_t sb_round_num[10];
 image_t sb_moneyback;
 image_t sb_moneyback_condensed;
 image_t instapic;
+static image_t firesalepic;
+static image_t bonfiresalepic;
+static image_t deathmachinepic;
 image_t x2pic;
 image_t revivepic;
 image_t jugpic;
@@ -42,8 +45,12 @@ image_t doublepic2;
 image_t speedpic;
 image_t deadpic;
 image_t mulepic;
+static image_t cherrypic;
 image_t fragpic;
+static image_t stickypic;
+static image_t underbarrelpic;
 image_t bettypic;
+static image_t monkeypic;
 image_t equipment_dpadpic;
 
 image_t fx_blood_lu;
@@ -81,10 +88,15 @@ static int hud_tally_until = 11;
 static int hud_round_orientation;
 static qboolean hud_round_skip_intro;
 
-void
+static void
 HUD_Scoreboard_Down(void);
-void
+static void
 HUD_Scoreboard_Up(void);
+static void
+HUD_Scoreboard_Toggle(void);
+
+static qboolean scoreboard_held;
+static qboolean scoreboard_toggled;
 
 double HUD_Change_time;
 double bettyprompt_time;
@@ -92,7 +104,7 @@ double nameprint_time;
 double hud_maxammo_starttime;
 double hud_maxammo_endtime;
 
-int perk_order[8];
+int perk_order[HUD_MAX_PERKS];
 int current_perk_order;
 int perk_orientation;
 int score_orientation;
@@ -611,6 +623,12 @@ HUD_DrawWaypointBinding(int x, int y, const char * command, const char * action)
     char text[128];
     int bind_x;
 
+    if (key < 0 && !strncmp(command, "impulse ", 8)) {
+        snprintf(text, sizeof(text), "%s (console: %s)", action, command);
+        Draw_ColoredString(x, y, text, 255, 255, 255, 255, vid.scale);
+        return;
+    }
+
     if (has_icon)
         snprintf(text, sizeof(text), "Press    to %s", action);
     else
@@ -643,8 +661,8 @@ HUD_Waypoint(void)
     HUD_DrawWaypointBinding(x, y + 60 * vid.scale, "+knife", "Remove a Waypoint");
     HUD_DrawWaypointBinding(x, y + 72 * vid.scale, "+switch", "Move selected Waypoint Here");
     HUD_DrawWaypointBinding(x, y + 84 * vid.scale, "+reload", "Create a Special Waypoint");
-    HUD_DrawWaypointBinding(x, y + 96 * vid.scale, "impulse 22", "Load Waypoints");
-    HUD_DrawWaypointBinding(x, y + 108 * vid.scale, "impulse 24", "Save Waypoints");
+    HUD_DrawWaypointBinding(x, y + 96 * vid.scale, "impulse 102", "Load Waypoints");
+    HUD_DrawWaypointBinding(x, y + 108 * vid.scale, "impulse 101", "Save Waypoints");
 }
 
 static image_t
@@ -654,6 +672,178 @@ HUD_LoadConfigImage(const char * path)
 
     snprintf(identifier, sizeof(identifier), "%s", path);
     return Image_LoadImageWithIdentifier(identifier, identifier, IMAGE_TGA | IMAGE_PNG | IMAGE_JPG, 0, true, false);
+}
+
+#define HUD_INVENTORY_LAYERS 128
+
+typedef struct {
+    int entry, slot, flags, state, carrier;
+    image_t icon, installed_icon;
+    char category[48], title[48];
+} hud_inventory_layer_t;
+
+static hud_inventory_layer_t inventory_layers[HUD_INVENTORY_LAYERS];
+static int inventory_count, inventory_popup;
+static double inventory_popup_until;
+
+void HUD_ParseInventory(void)
+{
+    int command = MSG_ReadByte();
+    int index = MSG_ReadByte();
+    if (index < 0 || index >= HUD_INVENTORY_LAYERS || command < INVENTORY_MSG_LAYOUT || command > INVENTORY_MSG_POPUP)
+        Host_Error("Invalid inventory message");
+    if (command == INVENTORY_MSG_POPUP) {
+        inventory_popup = index;
+        inventory_popup_until = cl.time + 3;
+        return;
+    }
+
+    hud_inventory_layer_t *layer = &inventory_layers[index];
+    if (command == INVENTORY_MSG_LAYOUT) {
+        layer->entry = MSG_ReadByte();
+        layer->slot = MSG_ReadByte();
+        layer->flags = MSG_ReadByte();
+        if (layer->entry < 0 || layer->entry >= HUD_INVENTORY_LAYERS || layer->slot < 0 || layer->slot >= 12)
+            Host_Error("Invalid inventory layout");
+        Q_strncpyz(layer->category, MSG_ReadString(), sizeof(layer->category));
+        Q_strncpyz(layer->title, MSG_ReadString(), sizeof(layer->title));
+        char *path = MSG_ReadString();
+        layer->icon = (*path && !vid_headless) ? HUD_LoadConfigImage(path) : -1;
+        path = MSG_ReadString();
+        layer->installed_icon = (*path && !vid_headless) ? HUD_LoadConfigImage(path) : -1;
+        if (index >= inventory_count)
+            inventory_count = index + 1;
+    }
+    layer->state = MSG_ReadByte();
+    layer->carrier = MSG_ReadShort();
+}
+
+static void HUD_InventoryIcon(hud_inventory_layer_t *layer, int x, int y)
+{
+    int scale = vid.scale;
+    int color = layer->state ? 255 : 84;
+    image_t icon = layer->state == INVENTORY_STATE_INSTALLED && layer->installed_icon >= 0 ? layer->installed_icon : layer->icon;
+    if (!(layer->flags & INVENTORY_FLAG_OVERLAY))
+        Draw_FillByColor(x, y, 16 * scale, 16 * scale, 18, 20, 23, 220);
+    if (icon >= 0)
+        Draw_ColoredStretchPic(x, y, icon, 16 * scale, 16 * scale, color, color, color, 255);
+    if (layer->carrier || (layer->state == INVENTORY_STATE_INSTALLED && layer->installed_icon < 0))
+        Draw_FillByColor(x, y + 15 * scale, 16 * scale, scale,
+          layer->carrier == cl.viewentity ? 255 : 80, 215, 95, 255);
+}
+
+static void HUD_ScoreboardPanel(int x, int y, int width, int height)
+{
+    Draw_FillByColor(x, y, width, height, 0, 0, 0, 204);
+    Draw_FillByColor(x - vid.scale, y - vid.scale,
+      width + 2 * vid.scale, vid.scale, 160, 160, 160, 255);
+    Draw_FillByColor(x - vid.scale, y + height,
+      width + 2 * vid.scale, vid.scale, 160, 160, 160, 255);
+    Draw_FillByColor(x - vid.scale, y, vid.scale,
+      height, 160, 160, 160, 255);
+    Draw_FillByColor(x + width, y, vid.scale,
+      height, 160, 160, 160, 255);
+}
+
+static int HUD_Inventory(qboolean scoreboard, int x, int y, int width)
+{
+    if (!inventory_count)
+        return y;
+    int left = x, top = y, page = 0, scale = vid.scale;
+    const int padding = 5 * scale, gap = 4 * scale;
+    const int category_height = 14 * scale, entry_height = 34 * scale;
+    const int row_height = category_height + entry_height + 2 * gap;
+    int header_y = y;
+    struct {
+        int first, end, page, x, y, width;
+    } groups[HUD_INVENTORY_LAYERS];
+    int group_count = 0;
+
+    for (int i = 0; i < inventory_count;) {
+        int start = i, slots = 0;
+        hud_inventory_layer_t *entry = &inventory_layers[start];
+        while (i < inventory_count && inventory_layers[i].entry == entry->entry) {
+            hud_inventory_layer_t *layer = &inventory_layers[i++];
+            if (layer->state != INVENTORY_STATE_HIDDEN && layer->slot >= slots)
+                slots = layer->slot + 1;
+        }
+        if (!slots || (!scoreboard && (entry->entry != inventory_popup || cl.time >= inventory_popup_until)))
+            continue;
+        int size = max((slots * 19 - 3) * scale, getTextWidth(entry->title, scale));
+        if (scoreboard)
+            size = max(size, getTextWidth(entry->category, scale));
+        size += 2 * padding;
+        size = min(size, width);
+        if (x != left && x + size > left + width) {
+            x = left;
+            y += row_height;
+            if (y > top + row_height) {
+                page++;
+                y = top;
+            }
+        }
+        groups[group_count].first = start;
+        groups[group_count].end = i;
+        groups[group_count].page = page;
+        groups[group_count].x = x;
+        groups[group_count].y = y;
+        groups[group_count].width = size;
+        group_count++;
+        x += size + gap;
+    }
+
+    int visible_page = (int)(cl.time / 3) % (page + 1);
+    int offset = 0;
+    if (scoreboard) {
+        int height = row_height;
+        for (int n = 0; n < group_count; n++)
+            if (groups[n].page == visible_page && groups[n].y != top)
+                height = 2 * row_height;
+        header_y = max(header_y, height + gap);
+        offset = header_y - top - height;
+    }
+    for (int n = 0; n < group_count; n++) {
+        if (groups[n].page != visible_page)
+            continue;
+        hud_inventory_layer_t *entry = &inventory_layers[groups[n].first];
+        x = groups[n].x;
+        y = groups[n].y + offset;
+        int size = groups[n].width;
+        qboolean same_category = n > 0 && groups[n - 1].page == groups[n].page && groups[n - 1].y == groups[n].y &&
+          !strcmp(inventory_layers[groups[n - 1].first].category, entry->category);
+        if (scoreboard) {
+            if (!same_category) {
+                int last = n;
+                while (last + 1 < group_count && groups[last + 1].page == visible_page && groups[last + 1].y == groups[n].y &&
+                  !strcmp(inventory_layers[groups[last + 1].first].category, entry->category))
+                    last++;
+                HUD_ScoreboardPanel(x, y, groups[last].x + groups[last].width - x, category_height);
+                Draw_ColoredString(x + padding, y + 3 * scale, entry->category, 195, 204, 210, 255, scale);
+            }
+            y += category_height + gap;
+        }
+        HUD_ScoreboardPanel(x, y, size, entry_height);
+        Draw_ColoredString(x + padding, y + 3 * scale, entry->title, 255, 255, 255, 255, scale);
+        for (int overlay = 0; overlay <= 1; overlay++) {
+            for (int i = groups[n].first; i < groups[n].end; i++) {
+                hud_inventory_layer_t *layer = &inventory_layers[i];
+                if (layer->state != INVENTORY_STATE_HIDDEN && (layer->flags & INVENTORY_FLAG_OVERLAY) == overlay)
+                    HUD_InventoryIcon(layer, x + padding + layer->slot * 19 * scale, y + 14 * scale);
+            }
+        }
+    }
+
+    if (!scoreboard) {
+        x = left;
+        for (int i = 0; i < inventory_count; i++) {
+            hud_inventory_layer_t *layer = &inventory_layers[i];
+            if (layer->state == INVENTORY_STATE_AVAILABLE && layer->carrier == cl.viewentity && (layer->flags & INVENTORY_FLAG_PINNED)) {
+                HUD_InventoryIcon(layer, x, top + entry_height + gap);
+                x += 17 * scale;
+            }
+        }
+    }
+    return header_y;
 }
 
 /*
@@ -680,6 +870,9 @@ HUD_Init(void)
     sb_moneyback_condensed = HUD_LoadConfigImage("gfx/hud/moneyback_condensed");
     instapic = HUD_LoadConfigImage("gfx/hud/in_kill");
     x2pic    = HUD_LoadConfigImage("gfx/hud/2x");
+    firesalepic = HUD_LoadConfigImage("gfx/hud/default/powerups/fire_sale");
+    bonfiresalepic = HUD_LoadConfigImage("gfx/hud/default/powerups/bonfire_sale");
+    deathmachinepic = HUD_LoadConfigImage("gfx/hud/default/powerups/death_machine");
 
     revivepic        = HUD_LoadConfigImage("gfx/hud/revive");
     jugpic           = HUD_LoadConfigImage("gfx/hud/jug");
@@ -690,8 +883,12 @@ HUD_Init(void)
     speedpic         = HUD_LoadConfigImage("gfx/hud/speed");
     deadpic          = HUD_LoadConfigImage("gfx/hud/dead");
     mulepic          = HUD_LoadConfigImage("gfx/hud/mule");
+    cherrypic        = HUD_LoadConfigImage("gfx/hud/default/perks/cherry");
     fragpic          = HUD_LoadConfigImage("gfx/hud/frag");
+    underbarrelpic   = HUD_LoadConfigImage("gfx/hud/default/equipment/underbarrel");
+    stickypic        = HUD_LoadConfigImage("gfx/hud/default/equipment/sticky");
     bettypic         = HUD_LoadConfigImage("gfx/hud/betty");
+    monkeypic        = HUD_LoadConfigImage("gfx/hud/default/equipment/monkey");
     equipment_dpadpic = HUD_LoadConfigImage("gfx/hud/default/equipment/dpad");
     hud_sniper_scope = Image_LoadImage("gfx/hud/scope_nb", IMAGE_TGA, 0, true, false);
     hud_hitmarker    = Image_LoadImage("gfx/hud/hit_marker", IMAGE_TGA, 0, true, false);
@@ -722,6 +919,7 @@ HUD_Init(void)
 
     Cmd_AddCommand("+showscores", HUD_Scoreboard_Down);
     Cmd_AddCommand("-showscores", HUD_Scoreboard_Up);
+    Cmd_AddCommand("togglescores", HUD_Scoreboard_Toggle);
 } /* HUD_Init */
 
 /*
@@ -833,6 +1031,20 @@ HUD_Configure(int index, const char * value)
             break;
         case 35: picture = &equipment_dpadpic;
             break;
+        case 36: picture = &firesalepic;
+            break;
+        case 37: picture = &bonfiresalepic;
+            break;
+        case 38: picture = &monkeypic;
+            break;
+        case 39: picture = &stickypic;
+            break;
+        case 42: picture = &underbarrelpic;
+            break;
+        case 41: picture = &deathmachinepic;
+            break;
+        case 40: picture = &cherrypic;
+            break;
         default: return;
     }
     if (!*value) {
@@ -852,6 +1064,9 @@ HUD_Configure(int index, const char * value)
 void
 HUD_NewMap(void)
 {
+    inventory_count = 0;
+    inventory_popup_until = 0;
+    scoreboard_held = scoreboard_toggled = false;
     alphabling = 0;
 
     memset(point_change, 0, sizeof(point_change));
@@ -878,14 +1093,7 @@ HUD_NewMap(void)
     hud_maxammo_starttime = 0;
     hud_maxammo_endtime   = 0;
 
-    perk_order[0]         = 0;
-    perk_order[1]         = 0;
-    perk_order[2]         = 0;
-    perk_order[3]         = 0;
-    perk_order[4]         = 0;
-    perk_order[5]         = 0;
-    perk_order[6]         = 0;
-    perk_order[7]         = 0;
+    memset(perk_order, 0, sizeof(perk_order));
     cl.perks              = 0;
     perk_orientation      = 0;
     score_orientation     = 0;
@@ -973,18 +1181,24 @@ HUD_Sortpoints(void)
             }
 }
 
-qboolean showscoreboard = false;
-void
+static void
 HUD_Scoreboard_Down(void)
 {
     if (key_dest == key_game)
-        showscoreboard = true;
+        scoreboard_held = true;
 }
 
-void
+static void
 HUD_Scoreboard_Up(void)
 {
-    showscoreboard = false;
+    scoreboard_held = false;
+}
+
+static void
+HUD_Scoreboard_Toggle(void)
+{
+    if (key_dest == key_game)
+        scoreboard_toggled = !scoreboard_toggled;
 }
 
 /*******************
@@ -1044,27 +1258,29 @@ HUD_EndScreen(void)
         panel_width = screen_width;
     panel_x = (screen_width - panel_width) / 2;
 
-    HUD_Sortpoints();
-
-    if (!showscoreboard) {
+    if (cl.stats[STAT_GAMEOVER] == GAMEOVER_DEATH ||
+        (!cl.stats[STAT_GAMEOVER] && !scoreboard_held && !scoreboard_toggled)) {
+        int alpha = 255;
+        if (cl.stats[STAT_GAMEOVER] == GAMEOVER_DEATH)
+            alpha = (int)(255 * CLAMP(0.0, cl.time - cl.gameover_death_time, 1.0));
         HUD_DrawTextBackdrop((vid.width - getTextWidth("GAME OVER", 2 * vid.scale)) / 2,
-          50 * vid.scale, "GAME OVER", 255, 255, 255, 255, 2 * vid.scale);
+          50 * vid.scale, "GAME OVER", 255, 255, 255, alpha, 2 * vid.scale);
         snprintf(text, sizeof(text), "You Survived %i Round%s", cl.stats[STAT_ROUNDS],
           cl.stats[STAT_ROUNDS] == 1 ? "" : "s");
         HUD_DrawTextBackdrop((vid.width - getTextWidth(text, 1.5f * vid.scale)) / 2,
-          68 * vid.scale, text, 255, 255, 255, 255, 1.5f * vid.scale);
+          68 * vid.scale, text, 255, 255, 255, alpha, 1.5f * vid.scale);
     }
 
+    if (cl.stats[STAT_GAMEOVER] == GAMEOVER_DEATH)
+        return;
+
+    HUD_Sortpoints();
+
+    if (cl.stats[STAT_GAMEOVER] == GAMEOVER_CAMERAS || scoreboard_held || scoreboard_toggled)
+        header_y = HUD_Inventory(true, panel_x, header_y, panel_width);
+
     // Scoreboard header
-    Draw_FillByColor(panel_x, header_y, panel_width, header_height, 0, 0, 0, 204);
-    Draw_FillByColor(panel_x - vid.scale, header_y - vid.scale,
-      panel_width + 2 * vid.scale, vid.scale, 160, 160, 160, 255);
-    Draw_FillByColor(panel_x - vid.scale, header_y + header_height,
-      panel_width + 2 * vid.scale, vid.scale, 160, 160, 160, 255);
-    Draw_FillByColor(panel_x - vid.scale, header_y, vid.scale,
-      header_height, 160, 160, 160, 255);
-    Draw_FillByColor(panel_x + panel_width, header_y, vid.scale,
-      header_height, 160, 160, 160, 255);
+    HUD_ScoreboardPanel(panel_x, header_y, panel_width, header_height);
     Draw_ColoredString(panel_x + 3 * vid.scale, header_y + 2 * vid.scale,
       (char *) map_title, 255, 255, 255, 255, text_scale);
     for (column = 0; column < 5; column++) {
@@ -1749,14 +1965,13 @@ HUD_Rounds(void)
 #define     P_STAMIN 32
 #define     P_DEAD   64
 #define     P_MULE   128
+#define     P_CHERRY 256
 
 void
 HUD_DrawPerksDefault(void)
 {
     int x, y, scale;
 
-    x     = 18 * vid.scale;
-    y     = 2 * vid.scale;
     scale = 22 * vid.scale;
 
     // Double-Tap 2.0 specialty icon
@@ -1766,10 +1981,11 @@ HUD_DrawPerksDefault(void)
     else
         double_tap_icon = doublepic;
 
-    // Draw second column first -- these need to be
-    // overlayed below the first column.
-    for (int i = 4; i < 8; i++) {
-        if (perk_order[i]) {
+    for (int column = (HUD_MAX_PERKS - 1) / 4; column >= 0; column--) {
+        x = (6 + column * 12) * vid.scale;
+        y = 2 * vid.scale;
+
+        for (int i = column * 4; i < (column + 1) * 4 && i < HUD_MAX_PERKS; i++) {
             if (perk_order[i] == P_JUG) { Draw_StretchPic(x, y, jugpic, scale, scale); }
             if (perk_order[i] == P_DOUBLE) { Draw_StretchPic(x, y, double_tap_icon, scale, scale); }
             if (perk_order[i] == P_SPEED) { Draw_StretchPic(x, y, speedpic, scale, scale); }
@@ -1778,26 +1994,9 @@ HUD_DrawPerksDefault(void)
             if (perk_order[i] == P_STAMIN) { Draw_StretchPic(x, y, staminpic, scale, scale); }
             if (perk_order[i] == P_DEAD) { Draw_StretchPic(x, y, deadpic, scale, scale); }
             if (perk_order[i] == P_MULE) { Draw_StretchPic(x, y, mulepic, scale, scale); }
+            if (perk_order[i] == P_CHERRY) { Draw_StretchPic(x, y, cherrypic, scale, scale); }
+            y += scale;
         }
-        y += scale;
-    }
-
-    x = 6 * vid.scale;
-    y = 2 * vid.scale;
-
-    // Now the first column.
-    for (int i = 0; i < 4; i++) {
-        if (perk_order[i]) {
-            if (perk_order[i] == P_JUG) { Draw_StretchPic(x, y, jugpic, scale, scale); }
-            if (perk_order[i] == P_DOUBLE) { Draw_StretchPic(x, y, double_tap_icon, scale, scale); }
-            if (perk_order[i] == P_SPEED) { Draw_StretchPic(x, y, speedpic, scale, scale); }
-            if (perk_order[i] == P_REVIVE) { Draw_StretchPic(x, y, revivepic, scale, scale); }
-            if (perk_order[i] == P_FLOP) { Draw_StretchPic(x, y, floppic, scale, scale); }
-            if (perk_order[i] == P_STAMIN) { Draw_StretchPic(x, y, staminpic, scale, scale); }
-            if (perk_order[i] == P_DEAD) { Draw_StretchPic(x, y, deadpic, scale, scale); }
-            if (perk_order[i] == P_MULE) { Draw_StretchPic(x, y, mulepic, scale, scale); }
-        }
-        y += scale;
     }
 } /* HUD_DrawPerksDefault */
 
@@ -1821,7 +2020,7 @@ HUD_DrawPerksCenter(void)
     y = vid.height - scale - (2 * vid.scale);
 
     int num_perks = 0;
-    for (int i = 0; i < 8; i++) {
+    for (int i = 0; i < HUD_MAX_PERKS; i++) {
         if (perk_order[i] != 0)
             num_perks++;
     }
@@ -1829,7 +2028,7 @@ HUD_DrawPerksCenter(void)
     int total_width = (num_perks * (scale + gap)) - gap;
     x = (vid.width / 2) - (total_width / 2);
 
-    for (int i = 0; i < 8; i++) {
+    for (int i = 0; i < HUD_MAX_PERKS; i++) {
         if (!perk_order[i])
             continue;
 
@@ -1841,6 +2040,7 @@ HUD_DrawPerksCenter(void)
         if (perk_order[i] == P_STAMIN) { Draw_StretchPic(x, y, staminpic, scale, scale); }
         if (perk_order[i] == P_DEAD) { Draw_StretchPic(x, y, deadpic, scale, scale); }
         if (perk_order[i] == P_MULE) { Draw_StretchPic(x, y, mulepic, scale, scale); }
+        if (perk_order[i] == P_CHERRY) { Draw_StretchPic(x, y, cherrypic, scale, scale); }
         x += scale + gap;
     }
 } /* HUD_DrawPerksCenter */
@@ -1865,7 +2065,7 @@ HUD_DrawPerksAboveRound(void)
     y = (vid.height - 48 * vid.scale - 4) - ((scale + gap));
     x = 5 * vid.scale + HUD_UltrawideOffset();
 
-    for (int i = 0; i < 8; i++) {
+    for (int i = 0; i < HUD_MAX_PERKS; i++) {
         if (!perk_order[i])
             continue;
 
@@ -1877,6 +2077,7 @@ HUD_DrawPerksAboveRound(void)
         if (perk_order[i] == P_STAMIN) { Draw_StretchPic(x, y, staminpic, scale, scale); }
         if (perk_order[i] == P_DEAD) { Draw_StretchPic(x, y, deadpic, scale, scale); }
         if (perk_order[i] == P_MULE) { Draw_StretchPic(x, y, mulepic, scale, scale); }
+        if (perk_order[i] == P_CHERRY) { Draw_StretchPic(x, y, cherrypic, scale, scale); }
         x += scale + gap;
     }
 } /* HUD_DrawPerksAboveRound */
@@ -1904,7 +2105,7 @@ HUD_DrawPerksRightOfRound(void)
     if (hud_tally_until > 6 && hud_round_orientation == HUD_ROUND_ORI_BOTTOM_LEFT)
         x += 70 * vid.scale;
 
-    for (int i = 0; i < 8; i++) {
+    for (int i = 0; i < HUD_MAX_PERKS; i++) {
         if (!perk_order[i])
             continue;
 
@@ -1916,6 +2117,7 @@ HUD_DrawPerksRightOfRound(void)
         if (perk_order[i] == P_STAMIN) { Draw_StretchPic(x, y, staminpic, scale, scale); }
         if (perk_order[i] == P_DEAD) { Draw_StretchPic(x, y, deadpic, scale, scale); }
         if (perk_order[i] == P_MULE) { Draw_StretchPic(x, y, mulepic, scale, scale); }
+        if (perk_order[i] == P_CHERRY) { Draw_StretchPic(x, y, cherrypic, scale, scale); }
         x += scale + gap;
     }
 } /* HUD_DrawPerksRightOfRound */
@@ -1947,31 +2149,29 @@ HUD_Perks(void)
 void
 HUD_Powerups(void)
 {
+    image_t icons[5];
     int count = 0;
-    int y     = vid.height - (29 * vid.scale);
-    float scale;
-
-    scale = 26 * vid.scale;
+    int i, y = vid.height - (29 * vid.scale);
+    float size = 26 * vid.scale;
+    float spacing = 30 * vid.scale;
 
     if (perk_orientation == HUD_PERK_ORI_CW || perk_orientation == HUD_PERK_ORI_BO3)
         y -= (10 * vid.scale);
 
-    if (cl.stats[STAT_X2])
-        count++;
+    if (cl.stats[STAT_POWERUP_ICONS] & PU_ICON_DOUBLEPOINTS)
+        icons[count++] = x2pic;
+    if (cl.stats[STAT_POWERUP_ICONS] & PU_ICON_INSTAKILL)
+        icons[count++] = instapic;
+    if ((cl.stats[STAT_POWERUP_ICONS] & PU_ICON_FIRESALE) && firesalepic >= 0)
+        icons[count++] = firesalepic;
+    if ((cl.stats[STAT_POWERUP_ICONS] & PU_ICON_BONFIRESALE) && bonfiresalepic >= 0)
+        icons[count++] = bonfiresalepic;
+    if ((cl.stats[STAT_POWERUP_ICONS] & PU_ICON_DEATHMACHINE) && deathmachinepic >= 0)
+        icons[count++] = deathmachinepic;
 
-    if (cl.stats[STAT_INSTA])
-        count++;
-
-    // both are avail draw fixed order
-    if (count == 2) {
-        Draw_StretchPic((vid.width / 2.0f) - (27 * vid.scale), y, x2pic, scale, scale);
-        Draw_StretchPic((vid.width / 2.0f) + (3 * vid.scale), y, instapic, scale, scale);
-    } else {
-        if (cl.stats[STAT_X2])
-            Draw_StretchPic((vid.width / 2.0f) - (13 * vid.scale), y, x2pic, scale, scale);
-        if (cl.stats[STAT_INSTA])
-            Draw_StretchPic((vid.width / 2.0f) - (13 * vid.scale), y, instapic, scale, scale);
-    }
+    float x = (vid.width - size - (count - 1) * spacing) / 2;
+    for (i = 0; i < count; i++)
+        Draw_StretchPic(x + i * spacing, y, icons[i], size, size);
 }
 
 /*
@@ -1982,17 +2182,16 @@ HUD_Powerups(void)
 void
 HUD_ProgressBar(void)
 {
-    float progressbar;
+    if (!cl.progress_bar) return;
 
-    if (cl.progress_bar) {
-        progressbar = 100 - ((cl.progress_bar - sv.time) * 10);
-        if (progressbar >= 100)
-            progressbar = 100;
-        Draw_FillByColor((vid.width) / 2 - 51, vid.height * 0.75 - 1, 102, 5, 0, 0, 0, 100);
-        Draw_FillByColor((vid.width) / 2 - 50, vid.height * 0.75, progressbar, 3, 255, 255, 255, 100);
-
-        Draw_String((vid.width - (88)) / 2, vid.height * 0.75 + 10, "Reviving...");
-    }
+    int scale = vid.scale;
+    int width = 100 * scale;
+    int x = (vid.width - width) / 2;
+    int y = vid.height * 0.75;
+    int percent = min(cl.progress_bar - 1, 100);
+    Draw_FillByColor(x - scale, y - scale, width + 2 * scale, 5 * scale, 0, 0, 0, 100);
+    Draw_FillByColor(x, y, width * percent / 100, 3 * scale, 255, 255, 255, 180);
+    Draw_ColoredStringCentered(y + 8 * scale, cl.progress_label, 255, 255, 255, 255, scale);
 }
 
 /*******************
@@ -2066,7 +2265,7 @@ HUD_Ammo(void)
     int x, y, alpha, mag_r, reserve_r;
 
     alpha = HUD_GetAlphaForWeaponObjects();
-    if (!alpha) return;
+    if (!alpha || cl.stats[STAT_CURRENTMAG] < 0) return;
 
     y         = vid.height - (HUD_EQUIPMENT_BOTTOM_OFFSET - 4) * vid.scale;
     mag_r     = GetLowAmmo(cl.stats[STAT_ACTIVEWEAPON], 1) >= cl.stats[STAT_CURRENTMAG] ? 215 : 255;
@@ -2100,6 +2299,7 @@ HUD_AmmoString(void)
     const char * message = NULL;
     int r = 255, g = 255, b = 255;
 
+    if (cl.stats[STAT_CURRENTMAG] < 0) return;
     if (GetLowAmmo(cl.stats[STAT_ACTIVEWEAPON], 1) >= cl.stats[STAT_CURRENTMAG]) {
         if (cl.stats[STAT_CURRENTMAG] <= 0 && cl.stats[STAT_AMMO] <= 0) {
             message = "NO AMMO";
@@ -2126,9 +2326,6 @@ HUD_AmmoString(void)
 /*******************
 *    HUD_Grenades  *
 *******************/
-#define     UI_FRAG  1
-#define     UI_BETTY 2
-
 static void HUD_EquipmentHalo(int x, int y, int icon_size, qboolean available, int alpha);
 
 static void HUD_DrawEquipmentBlood(int x, int y, int alpha)
@@ -2138,18 +2335,56 @@ static void HUD_DrawEquipmentBlood(int x, int y, int alpha)
           48 * vid.scale, 48 * vid.scale, 255, 255, 255, alpha);
 }
 
-static void HUD_DrawEquipmentItem(int x, int y, int size, qboolean betty, int alpha)
+static const char *HUD_EquipmentName(int slot)
 {
-    int slot = betty ? UI_BETTY : UI_FRAG;
-    int count = max(0, cl.stats[betty ? STAT_SECGRENADES : STAT_PRIGRENADES]);
+    int item = CL_EquipmentItem(slot);
+    if (item < 1 || item > MAX_EQUIPMENT_TYPES)
+        return "";
+    return cl.equipment_names[item - 1];
+}
+
+static image_t HUD_EquipmentPicture(int slot)
+{
+    switch (CL_EquipmentItem(slot)) {
+        case EQUIPMENT_FRAG: return fragpic;
+        case EQUIPMENT_UNDERBARREL: return underbarrelpic;
+        case EQUIPMENT_STICKY: return stickypic;
+        case EQUIPMENT_BETTY: return bettypic;
+        case EQUIPMENT_MONKEY: return monkeypic;
+        default: return -1;
+    }
+}
+
+static void HUD_DrawEquipmentItem(int x, int y, int size, int slot, int alpha)
+{
+    int count = CL_EquipmentCount(slot);
+    image_t picture = HUD_EquipmentPicture(slot);
     int tint = count ? 255 : 0;
 
     HUD_EquipmentHalo(x, y, size, count > 0, alpha);
-    Draw_ColoredStretchPic(x - size / 2, y - size / 2, betty ? bettypic : fragpic,
-      size, size, 255, 255, 255, alpha);
-    if (cl.stats[STAT_GRENADES] & slot)
+    if (picture >= 0)
+        Draw_ColoredStretchPic(x - size / 2, y - size / 2, picture,
+          size, size, 255, 255, 255, alpha);
+    if (CL_EquipmentOwned(slot))
         Draw_ColoredString(x + size / 2 - 5 * vid.scale, y + size / 2 - 4 * vid.scale,
           va("%d", count), 255, tint, tint, alpha, vid.scale);
+}
+
+static void HUD_DrawGrenadeIcons(int right, int y, image_t picture, int count, int alpha)
+{
+    static const int grenade_opacity[] = {100, 75, 50, 25};
+    int max_icons = sizeof(grenade_opacity) / sizeof(grenade_opacity[0]);
+    float scale = vid.scale;
+    int size = 14 * scale;
+
+    count = CLAMP(0, count, max_icons);
+    for (int i = 0; i < count; i++) {
+        int x = right - (13 + (count - 1 - i) * 16) * scale;
+        int icon_alpha = alpha * grenade_opacity[i] / 100;
+        HUD_EquipmentHalo(x, y, size, true, icon_alpha);
+        Draw_ColoredStretchPic(x - size / 2, y - size / 2, picture,
+          size, size, 255, 255, 255, icon_alpha);
+    }
 }
 
 static void
@@ -2167,11 +2402,11 @@ HUD_Grenades(void)
 
     int state = cl.stats[STAT_EQUIPMENT];
     if ((state & EQUIPMENT_SUPPORTED) && cl_equipmenthud.value != 0) {
-        qboolean betty = (state & EQUIPMENT_BETTY) != 0;
-        HUD_DrawEquipmentItem(cx, cy, 22 * scale, betty, alpha);
+        int slot = CL_EquipmentSelectedSlot();
+        HUD_DrawEquipmentItem(cx, cy, 22 * scale, slot, alpha);
         if (cl.equipment_name_until > Sys_FloatTime()) {
-            char *name = betty ? "Bouncing Betty" : "Stielhandgranate";
-            HUD_DrawTextBackdrop(cx + 24 * scale - getTextWidth(name, scale),
+            const char *name = HUD_EquipmentName(slot);
+            HUD_DrawTextBackdrop(cx + 24 * scale - getTextWidth((char *)name, scale),
               cy - 30 * scale, name, 255, 255, 255, alpha, scale);
         }
         return;
@@ -2181,20 +2416,15 @@ HUD_Grenades(void)
       235, 235, 225, alpha * 2 / 3);
     Draw_FillByColor(cx - scale, cy - 6 * scale, 3 * scale, 13 * scale,
       235, 235, 225, alpha * 2 / 3);
-    if (cl.stats[STAT_GRENADES] & UI_BETTY)
-        HUD_DrawEquipmentItem(cx + 14 * scale, cy, 14 * scale, true, alpha);
-    static const int grenade_opacity[] = {100, 75, 50, 25};
-    int max_icons = sizeof(grenade_opacity) / sizeof(grenade_opacity[0]);
-    int count = CLAMP(0, cl.stats[STAT_PRIGRENADES], max_icons);
+    if (CL_EquipmentOwned(CL_EquipmentFind(EQUIPMENT_UNDERBARREL)))
+        HUD_DrawEquipmentItem(cx - 14 * scale, cy, 14 * scale, CL_EquipmentFind(EQUIPMENT_UNDERBARREL), alpha);
+    if (CL_EquipmentOwned(CL_EquipmentFind(EQUIPMENT_BETTY)))
+        HUD_DrawEquipmentItem(cx + 14 * scale, cy, 14 * scale, CL_EquipmentFind(EQUIPMENT_BETTY), alpha);
     int y = vid.height - 12 * scale;
-    int size = 14 * scale;
-    for (int i = 0; i < count; i++) {
-        int x = right - (13 + (count - 1 - i) * 16) * scale;
-        int icon_alpha = alpha * grenade_opacity[i] / 100;
-        HUD_EquipmentHalo(x, y, size, true, icon_alpha);
-        Draw_ColoredStretchPic(x - size / 2, y - size / 2, fragpic,
-          size, size, 255, 255, 255, icon_alpha);
-    }
+    if (monkeypic >= 0)
+        HUD_DrawGrenadeIcons(right - 64 * scale, y, monkeypic, CL_EquipmentCount(CL_EquipmentFind(EQUIPMENT_MONKEY)), alpha);
+    image_t primarypic = CL_EquipmentFind(EQUIPMENT_STICKY) >= 0 ? stickypic : fragpic;
+    HUD_DrawGrenadeIcons(right, y, primarypic, cl.stats[STAT_PRIGRENADES], alpha);
 }
 
 static const char *HUD_EquipmentKeyLabel(int key)
@@ -2224,12 +2454,10 @@ static int HUD_EquipmentLegend(int x, int y, int key, const char *action)
     return width + (*action ? getTextWidth((char *)action, vid.scale) + 8 * vid.scale : 0);
 }
 
-static void HUD_EquipmentUseHint(int y)
+static void HUD_EquipmentUseHint(int y, const char *binding, const char *action)
 {
-    qboolean picker = cl_equipmenthud.value != 0;
-    const char *action = picker ? "to choose equipment" : "to use Bouncing Betty";
     const char *prefix;
-    int key = HUD_FindBoundKey(picker ? "equipment" : "impulse 33", &prefix);
+    int key = HUD_FindBoundKey(binding, &prefix);
 
     if (key >= 0) {
         int prefix_width = getTextWidth((char *)prefix, vid.scale) + 6 * vid.scale;
@@ -2285,8 +2513,8 @@ static void HUD_Equipment(void)
     int cell_height = 28 * scale;
     int padding_x = 4 * scale;
     int padding_y = 3 * scale;
-    int columns = min(EQUIPMENT_ITEM_COUNT, EQUIPMENT_GRID_COLUMNS);
-    int rows = (EQUIPMENT_ITEM_COUNT + EQUIPMENT_GRID_COLUMNS - 1) / EQUIPMENT_GRID_COLUMNS;
+    int columns = min(CL_EquipmentSlots(), EQUIPMENT_GRID_COLUMNS);
+    int rows = (CL_EquipmentSlots() + EQUIPMENT_GRID_COLUMNS - 1) / EQUIPMENT_GRID_COLUMNS;
     int width = columns * cell_width + 2 * padding_x;
     int height = rows * cell_height + 2 * padding_y;
     int bottom = vid.height - 44 * scale;
@@ -2295,16 +2523,18 @@ static void HUD_Equipment(void)
     Draw_FillByColor(x, y, width, height, 12, 12, 12, 225);
     HUD_EquipmentOutline(x, y, width, height, 255, 255, 255);
 
-    for (int i = 0; i < EQUIPMENT_ITEM_COUNT; i++) {
+    for (int i = 0; i < CL_EquipmentSlots(); i++) {
         int tile_x = x + padding_x + (i % EQUIPMENT_GRID_COLUMNS) * cell_width;
         int tile_y = y + padding_y + (i / EQUIPMENT_GRID_COLUMNS) * cell_height;
-        int amount = max(0, cl.stats[i ? STAT_SECGRENADES : STAT_PRIGRENADES]);
-        qboolean available = amount > 0 && (!i || (cl.stats[STAT_GRENADES] & UI_BETTY));
+        int amount = CL_EquipmentCount(i);
+        qboolean available = amount > 0;
+        image_t picture = HUD_EquipmentPicture(i);
         int tint = available ? 255 : 145;
 
         HUD_EquipmentHalo(tile_x + 16 * scale, tile_y + 13 * scale, icon_size, available, 255);
-        Draw_ColoredStretchPic(tile_x + 5 * scale, tile_y + 2 * scale,
-          i ? bettypic : fragpic, icon_size, icon_size, 255, 255, 255, 255);
+        if (picture >= 0)
+            Draw_ColoredStretchPic(tile_x + 5 * scale, tile_y + 2 * scale,
+              picture, icon_size, icon_size, 255, 255, 255, 255);
         Draw_ColoredString(tile_x + 29 * scale - getTextWidth(va("%d", amount), scale), tile_y + 16 * scale,
           va("%d", amount), tint, tint, tint, 255, scale);
         if (cl.equipment_highlight == i)
@@ -2312,10 +2542,9 @@ static void HUD_Equipment(void)
               cell_width - 2 * scale, cell_height - 2 * scale, 255, 55, 55);
     }
 
-    const char *name = cl.equipment_highlight ? "Bouncing Betty" : "Stielhandgranate";
-    int count = cl.stats[cl.equipment_highlight ? STAT_SECGRENADES : STAT_PRIGRENADES];
-    qboolean available = count > 0 && (!cl.equipment_highlight || (cl.stats[STAT_GRENADES] & UI_BETTY));
-    if (!available)
+    int slot = cl.equipment_highlight;
+    const char *name = HUD_EquipmentName(slot);
+    if (!CL_EquipmentCanSelect(slot))
         name = va("%s (unavailable)", name);
     HUD_DrawTextBackdrop((vid.width - getTextWidth((char *)name, scale)) / 2,
       bottom + 6 * scale, name, 255, 255, 255, 255, scale);
@@ -2378,16 +2607,24 @@ void
 HUD_BettyPrompt(void)
 {
     if (cl.stats[STAT_EQUIPMENT] & EQUIPMENT_SUPPORTED) {
-        if (!cl.equipment_open)
-            HUD_EquipmentUseHint(60 * vid.scale);
+        if (!cl.equipment_open) {
+            qboolean picker = cl_equipmenthud.value != 0;
+            const char *name = HUD_EquipmentName(CL_EquipmentFind(EQUIPMENT_BETTY));
+            HUD_EquipmentUseHint(60 * vid.scale, picker ? "equipment" : "impulse 33",
+              picker ? "to choose equipment" : va("to use %s", *name ? name : "equipment"));
+        }
         return;
     }
+    const char *name = HUD_EquipmentName(CL_EquipmentFind(EQUIPMENT_BETTY));
+    if (!*name)
+        return;
+
     char str[64];
-    char str2[32];
+    char str2[96];
     int x;
 
     Q_strncpyz(str, va("Double-tap  %s  then press  %s", GetUseButtonL(), GetGrenadeButtonL()), sizeof(str));
-    Q_strncpyz(str2, "to place a Bouncing Betty", sizeof(str2));
+    Q_strncpyz(str2, va("to place %s", name), sizeof(str2));
     x = (vid.width - getTextWidth(str, vid.scale)) / 2;
 
     Draw_ColoredStringCentered(60 * vid.scale, str, 255, 255, 255, 255, vid.scale);
@@ -2582,6 +2819,9 @@ HUD_CrosshairWeapon(void)
         case W_SPRING:
         case W_PULVERIZER: return HUD_CrosshairSpread(65);
 
+        case W_M16:
+        case W_SKULL: return HUD_CrosshairSpread(20);
+
         case W_MP40:
         case W_AFTERBURNER:
         case W_STG:
@@ -2605,6 +2845,7 @@ HUD_CrosshairWeapon(void)
 
         case W_BROWNING:
         case W_ACCELERATOR:
+        case W_DEATH:
         case W_MG:
         case W_BARRACUDA: return HUD_CrosshairSpread(30);
 
@@ -2633,6 +2874,8 @@ HUD_CrosshairMaxSpread(void)
     switch (cl.stats[STAT_ACTIVEWEAPON]) {
         case W_COLT:
         case W_BIATCH:
+        case W_M16:
+        case W_SKULL:
         case W_STG:
         case W_SPATZ:
         case W_MP40:
@@ -2649,6 +2892,7 @@ HUD_CrosshairMaxSpread(void)
         case W_IMPELLER:
         case W_MP5:
         case W_KOLLIDER:
+        case W_DEATH:
         case W_MG:
         case W_BARRACUDA:
         case W_PPSH:
@@ -2883,19 +3127,19 @@ HUD_Draw(void)
         return;
     }
 
-    if (cl_cinematic.value) {
+    if (!cl.stats[STAT_GAMEOVER] && cl_cinematic.value) {
         if (screenflash_duration > sv.time)
             HUD_Screenflash();
         return;
     }
 
     // We shouldn't draw anything during the game intro fade.
-    if (screenflash_color == SCREENFLASH_COLOR_BLACK && screenflash_duration > sv.time) {
+    if (!cl.stats[STAT_GAMEOVER] && screenflash_color == SCREENFLASH_COLOR_BLACK && screenflash_duration > sv.time) {
         HUD_Screenflash();
         return;
     }
 
-    if (cl.stats[STAT_HEALTH] <= 0 || showscoreboard == true) {
+    if (cl.stats[STAT_GAMEOVER] || cl.stats[STAT_HEALTH] <= 0 || scoreboard_held || scoreboard_toggled) {
         HUD_EndScreen();
 
         // Make sure we still draw the screen flash.
@@ -2905,6 +3149,7 @@ HUD_Draw(void)
         return;
     }
 
+    HUD_Inventory(false, 6 * vid.scale, 8 * vid.scale, vid.width - 12 * vid.scale);
     HUD_DrawHitmark();
 
     if (sv_gamemode.value == 3) {
@@ -2919,8 +3164,18 @@ HUD_Draw(void)
         return;
     }
 
-    if (bettyprompt_time > sv.time)
+    int launcher = CL_EquipmentFind(EQUIPMENT_UNDERBARREL);
+    if (cl.underbarrel_hint_until > Sys_FloatTime() && launcher >= 0 && !cl.equipment_open) {
+        const char *name = HUD_EquipmentName(launcher);
+        if (cl_equipmenthud.value != 0 && HUD_GetBoundKey("equipment") >= 0) {
+            HUD_EquipmentUseHint(60 * vid.scale, "equipment", va("and select %s", name));
+            HUD_EquipmentUseHint(72 * vid.scale, "+grenade", "to draw it");
+        } else {
+            HUD_EquipmentUseHint(60 * vid.scale, "impulse 34", va("to draw %s", name));
+        }
+    } else if (bettyprompt_time > sv.time) {
         HUD_BettyPrompt();
+    }
 
     if (nameprint_time > sv.time)
         HUD_PlayerName();

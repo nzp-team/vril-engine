@@ -359,8 +359,10 @@ sfx_t *S_PrecacheSound (char *name)
 SND_PickChannel
 =================
 */
-channel_t *SND_PickChannel(int entnum, int entchannel)
+static channel_t *SND_PickChannel(int entnum, int entchannel, qboolean keep_inaudible)
 {
+	int first = NUM_AMBIENTS + (keep_inaudible ? MAX_TRANSIENT_CHANNELS : 0);
+	int limit = NUM_AMBIENTS + (keep_inaudible ? MAX_DYNAMIC_CHANNELS : MAX_TRANSIENT_CHANNELS);
     int ch_idx;
     int first_to_die;
     int life_left;
@@ -371,7 +373,7 @@ channel_t *SND_PickChannel(int entnum, int entchannel)
 // Check for replacement sound, or find the best one to replace
     first_to_die = -1;
     life_left = 0x7fffffff;
-    for (ch_idx=NUM_AMBIENTS ; ch_idx < NUM_AMBIENTS + MAX_DYNAMIC_CHANNELS ; ch_idx++)
+    for (ch_idx = first; ch_idx < limit; ch_idx++)
     {
 		ch = &channels[ch_idx];
 		if (!ch->sfx || ch->end <= paintedtime)
@@ -408,7 +410,7 @@ channel_t *SND_PickChannel(int entnum, int entchannel)
 		}
    }
 
-	if (ch_idx == NUM_AMBIENTS + MAX_DYNAMIC_CHANNELS)
+	if (ch_idx == limit)
 	{
 		if (first_auto != -1 && (auto_count >= MAX_ENTITY_AUTO_CHANNELS || first_free == -1))
 			first_to_die = first_auto;
@@ -586,11 +588,11 @@ void S_StartSoundEx(int entnum, int entchannel, sfx_t *sfx, vec3_t origin, float
 	new_chan.master_vol = vol;
 	new_chan.entnum = entnum;
 	new_chan.entchannel = entchannel;
-	new_chan.flags = flags & (SOUNDFLAG_FOLLOW | SOUNDFLAG_NODISTANCE);
+	new_chan.flags = flags & (SOUNDFLAG_FOLLOW | SOUNDFLAG_NODISTANCE | SOUNDFLAG_KEEP_INAUDIBLE);
 	new_chan.step = (speedpct * SOUND_FRACONE + 50) / 100;
 	SND_Spatialize(&new_chan);
 
-	if (!new_chan.leftvol && !new_chan.rightvol)
+	if (!new_chan.leftvol && !new_chan.rightvol && !(flags & SOUNDFLAG_KEEP_INAUDIBLE))
 		return;		// not audible at all
 
 // new channel
@@ -606,7 +608,7 @@ void S_StartSoundEx(int entnum, int entchannel, sfx_t *sfx, vec3_t origin, float
 	if (sc->length < 0)
 		return;
 
-	target_chan = SND_PickChannel(entnum, entchannel);
+	target_chan = SND_PickChannel(entnum, entchannel, (flags & SOUNDFLAG_KEEP_INAUDIBLE) != 0);
 	if (!target_chan)
 		return;
 	*target_chan = new_chan;

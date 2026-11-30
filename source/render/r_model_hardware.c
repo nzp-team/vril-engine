@@ -840,7 +840,6 @@ static void Mod_PrepareAlias(aliashdr_t *header)
     header->vertex_scale = 128;
     for (axis = 0; axis < 3; axis++) {
         header->scale_origin[axis] += header->scale[axis] * 128;
-        header->eyeposition[axis] += header->scale[axis] * 128;
     }
     for (pose = 0; pose < header->numposes; pose++)
         for (vertex = 0; vertex < header->numverts; vertex++) {

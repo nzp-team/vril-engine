@@ -35,8 +35,8 @@ credits_t credits[6];
 char *credits_models[4] =
 {
     "blubs, Ju[s]tice, Derped_Crusader, cypress,",
-    "BCDeshiG, Revnova, Naievil, Stoohp,",
-    "Jacob Giguere, Lexi",
+    "BCDeshiG, Revnova, Naievil, Stoohp, Lexi,",
+    "Jacob Giguere, Mr. Meatbox, F0mx",
     ""
 };
 

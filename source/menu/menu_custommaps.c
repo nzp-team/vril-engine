@@ -107,8 +107,7 @@ int Pak_ReadMap(PakDir *p, char *out_name, size_t out_size)
 			continue;
 		}
 
-        if ((!strcmp(COM_FileExtension(e->name),"bsp")) || 
-			(!strcmp(COM_FileExtension(e->name),"BSP"))) {
+        if (!Q_strcasecmp(COM_FileExtension(e->name), "bsp")) {
 
 			// strip "maps/"
 			const char *filename = e->name + 5;
@@ -241,8 +240,7 @@ void Menu_CustomMaps_MapFinder (void)
 
 	// Open the directory
 	while (Dir_Read(dir, d_name, sizeof(d_name))) {
-		if ((!strcmp(COM_FileExtension(d_name),"bsp")) || 
-			(!strcmp(COM_FileExtension(d_name),"BSP"))) {
+		if (!Q_strcasecmp(COM_FileExtension(d_name), "bsp")) {
 			// Max amount of custom maps is reached
 			if (num_user_maps >= MAX_CUSTOMMAPS) {
 				Sys_Error("Too many custom maps (max %d)\n", MAX_CUSTOMMAPS);
@@ -376,7 +374,7 @@ void Menu_CustomMaps_Draw (void)
 	for (i = maps_start_position; i < maps_start_position + maps_on_page; i++) {
 		int menu_position = (i + 1) - (user_maps_page * MAX_MAP_PER_PAGE);
 		int map_index = user_map_indices[i];
-		Menu_DrawMapButton(menu_position, custommap_items, map_index, MAP_CATEGORY_USER, custom_maps[map_index].map_name, Menu_CustomMaps_SetMap);
+		Menu_DrawMapButton(menu_position, custommap_items, map_index, MAP_CATEGORY_USER, Menu_CustomMaps_SetMap);
 		custommap_items++;
 	}
 

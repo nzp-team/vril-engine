@@ -27,6 +27,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #define DEFAULT_SOUND_PACKET_SPEED 			100
 #define SOUNDFLAG_FOLLOW 					64 		// creds to FTE
 #define SOUNDFLAG_NODISTANCE 128
+#define SOUNDFLAG_KEEP_INAUDIBLE 256
 #define SOUND_FRACBITS 						16
 #define SOUND_FRACONE 						(1U << SOUND_FRACBITS)
 
@@ -120,7 +121,6 @@ void S_PaintChannels(int endtime);
 void S_InitPaintChannels (void);
 
 // picks a channel based on priorities, empty slots, number of channels
-channel_t *SND_PickChannel(int entnum, int entchannel);
 
 // spatializes a channel
 void SND_Spatialize(channel_t *ch);
@@ -139,7 +139,9 @@ void SNDDMA_Shutdown(void);
 // ====================================================================
 
 #define	MAX_CHANNELS				128
-#define	MAX_DYNAMIC_CHANNELS		8
+#define MAX_TRANSIENT_CHANNELS 8
+#define MAX_POSITIONAL_CHANNELS 16
+#define MAX_DYNAMIC_CHANNELS (MAX_TRANSIENT_CHANNELS + MAX_POSITIONAL_CHANNELS)
 #define MAX_ENTITY_AUTO_CHANNELS 	4
 
 #define	MAX_SFX		512
