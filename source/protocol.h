@@ -19,7 +19,11 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 */
 // protocol.h -- communications protocols
 
-#define	PROTOCOL_VERSION	15
+#define	PROTOCOL_VERSION	20
+#define PROTOCOL_FIRE_SALE_STAT 18
+#define PROTOCOL_CHERRY_STATIC 17
+#define PROTOCOL_SHORT_PERKS 16
+#define PROTOCOL_LONG_PERKS 15
 
 // if the high bit of the servercmd is set, the low bits are fast update flags:
 #define	U_MOREBITS	(1<<0)
@@ -78,6 +82,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #define SND_SPEED       (1<<3)      // a byte, playback percentage (100 = normal)
 #define SND_FOLLOW      (1<<4)      // a byte (true), follow the sound's entity
 #define SND_NODISTANCE  (1<<5)
+#define SND_KEEP_INAUDIBLE (1<<6)
 
 #define ENTSCALE_DEFAULT	16 // Equivalent to float 1.0f due to byte packing.
 #define ENTSCALE_ENCODE(a)	((a) ? ((a) * ENTSCALE_DEFAULT) : ENTSCALE_DEFAULT) // Convert to byte
@@ -162,6 +167,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #define svc_playername 		48
 #define svc_doubletap		49
 #define svc_screenflash		50		// [byte] color [byte] duration [byte] type
+#define SCREENFLASH_CENTISECONDS 128
 #define svc_lockviewmodel	51
 #define svc_rumble			52 		// [short] low frequency [short] high frequency [short] duration (ms)
 #define svc_gamemode		53		// [byte] game mode for client
@@ -171,7 +177,27 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #define svc_registeruseprint 57		// [byte] index [string] text [byte] red green blue
 #define svc_hudconfig 		58		// [byte] index [string] config string
 
-#define svc_spawnstatic2		59		// baseline, [byte] scale, [short] effects
+#define svc_spawnstatic2	59		// baseline, [byte] scale, [short] effects
+
+#define svc_equipmentname 	60		// [string] equipment name
+#define svc_bankbalance 61
+#define svc_lockerweapon 62
+#define svc_inventory 63
+#define svc_progresslabel 64
+#define svc_gameovercamera 65	// [float] start, duration, origin, angles, velocity, angular velocity
+
+// svc_inventory payload
+#define INVENTORY_MSG_LAYOUT         0
+#define INVENTORY_MSG_STATE          1
+#define INVENTORY_MSG_POPUP          2
+
+#define INVENTORY_FLAG_OVERLAY       1
+#define INVENTORY_FLAG_PINNED        2
+
+#define INVENTORY_STATE_MISSING      0
+#define INVENTORY_STATE_AVAILABLE    1
+#define INVENTORY_STATE_INSTALLED    2
+#define INVENTORY_STATE_HIDDEN       3
 
 //
 // client to server
@@ -181,6 +207,10 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #define	clc_disconnect	2
 #define	clc_move		3			// [usercmd_t]
 #define	clc_stringcmd	4		// [string] message
+
+// clc_move button bits
+#define MOVE_BUTTON_AIM          256
+#define MOVE_BUTTON_TACTICAL     2048
 
 #define HITMARK_NORMAL		0
 #define HITMARK_DEATH		1
@@ -207,3 +237,4 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 // PGM 01/21/97
 #define TE_RAYSPLASHGREEN 	14
 #define TE_RAYSPLASHRED 	15
+#define TE_ELECTRIC_CHERRY 16

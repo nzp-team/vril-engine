@@ -415,13 +415,13 @@ void
 Hyena_SetDepthRange(float near_value, float far_value)
 {
     double range = gldepthmax - gldepthmin;
-    glDepthRange(gldepthmin + near_value * range, gldepthmin + far_value * range);
+    glDepthRange(gldepthmin + (double)near_value * range, gldepthmin + (double)far_value * range);
 }
 
 void
 Hyena_ResetDepthRange(void)
 {
-    glDepthRange(gldepthmin + 0.3f * (gldepthmax - gldepthmin), gldepthmax);
+    glDepthRange(gldepthmin + (double)0.3f * (gldepthmax - gldepthmin), gldepthmax);
 }
 
 void
@@ -839,7 +839,7 @@ void Hyena_MatrixRotate(float degrees, float x, float y, float z) { glRotatef(de
 void Hyena_UpdateMatrices(void) { }
 void Hyena_Frustum(float left, float right, float bottom, float top, float near_value, float far_value)
 {
-    glFrustum(left, right, bottom, top, near_value, far_value);
+    glFrustum((double)left, (double)right, (double)bottom, (double)top, (double)near_value, (double)far_value);
 }
 void Hyena_Viewport(int x, int y, int width, int height) { glViewport(x, y, width, height); }
 void Hyena_ClipFrustum(float fovy, float aspect, float near_value) { (void)fovy; (void)aspect; (void)near_value; }
@@ -851,8 +851,8 @@ void Hyena_Clear(qboolean color, qboolean depth, qboolean stencil)
 }
 void Hyena_DepthBounds(float near_value, float far_value)
 {
-    gldepthmin = near_value;
-    gldepthmax = far_value;
+    gldepthmin = (double)near_value;
+    gldepthmax = (double)far_value;
 }
 void Hyena_PerspectiveCorrection(qboolean enabled) { glHint(GL_PERSPECTIVE_CORRECTION_HINT, enabled ? GL_NICEST : GL_FASTEST); }
 void Hyena_BlendConstant(float alpha)

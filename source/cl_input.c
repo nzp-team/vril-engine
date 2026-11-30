@@ -57,15 +57,54 @@ kbutton_t	in_up, in_down;
 
 int			in_impulse;
 
-#define MOVE_BUTTON_AIM 256
-#define EQUIPMENT_COMBAT_BUTTONS (1 | 8 | 16 | 32 | 64 | 128 | MOVE_BUTTON_AIM)
+#define EQUIPMENT_COMBAT_BUTTONS (1 | 8 | 16 | 32 | 64 | 128 | MOVE_BUTTON_AIM | MOVE_BUTTON_TACTICAL)
+
+static kbutton_t in_tactical;
 static qboolean equipment_consumed[MAX_KEYS];
 
 static qboolean CL_EquipmentAvailable(void)
 {
 	int required = EQUIPMENT_SUPPORTED | EQUIPMENT_ALLOWED;
 	return key_dest == key_game && !cl.intermission && !cls.demoplayback &&
-		cl.stats[STAT_HEALTH] > 0 && (cl.stats[STAT_EQUIPMENT] & required) == required;
+		cl.stats[STAT_HEALTH] > 0 && CL_EquipmentSlots() > 0 &&
+		(cl.stats[STAT_EQUIPMENT] & required) == required;
+}
+
+int CL_EquipmentSlots(void)
+{
+	return bound(0, cl.stats[STAT_EQUIPMENT] >> 16, MAX_PLAYER_EQUIPMENT);
+}
+
+int CL_EquipmentSelectedSlot(void)
+{
+	return bound(0, (cl.stats[STAT_EQUIPMENT] >> 8) & 255, max(0, CL_EquipmentSlots() - 1));
+}
+
+int CL_EquipmentItem(int slot)
+{
+	if (slot < 0 || slot >= CL_EquipmentSlots())
+		return 0;
+	return cl.stats[STAT_EQUIPMENT_FIRST + slot] & 255;
+}
+
+int CL_EquipmentFind(int item)
+{
+	for (int i = 0; i < CL_EquipmentSlots(); i++)
+		if (CL_EquipmentItem(i) == item)
+			return i;
+	return -1;
+}
+
+qboolean CL_EquipmentOwned(int slot)
+{
+	return CL_EquipmentItem(slot) && ((cl.stats[STAT_EQUIPMENT_FIRST + slot] >> 8) & 255) > 0;
+}
+
+int CL_EquipmentCount(int slot)
+{
+	if (!CL_EquipmentOwned(slot))
+		return 0;
+	return ((cl.stats[STAT_EQUIPMENT_FIRST + slot] >> 8) & 255) - 1;
 }
 
 static void CL_EquipmentToggle(void)
@@ -75,10 +114,16 @@ static void CL_EquipmentToggle(void)
 		return;
 	}
 	if (!CL_EquipmentAvailable() ||
-		(in_attack.state & 1) || (in_grenade.state & 1))
+		(in_attack.state & 1) || (in_grenade.state & 1) || (in_tactical.state & 1))
 		return;
-	cl.equipment_highlight = !!(cl.stats[STAT_EQUIPMENT] & EQUIPMENT_BETTY);
+	cl.equipment_highlight = CL_EquipmentSelectedSlot();
 	cl.equipment_open = true;
+}
+
+qboolean CL_EquipmentCanSelect(int slot)
+{
+	return CL_EquipmentOwned(slot) &&
+		(CL_EquipmentCount(slot) > 0 || (cl.stats[STAT_EQUIPMENT] & EQUIPMENT_UNDERBARREL_ACTIVE));
 }
 
 static int CL_EquipmentGridMove(int slot, int dx, int dy)
@@ -88,7 +133,7 @@ static int CL_EquipmentGridMove(int slot, int dx, int dy)
 	int next = row * EQUIPMENT_GRID_COLUMNS + column;
 
 	if (column < 0 || column >= EQUIPMENT_GRID_COLUMNS ||
-		row < 0 || row >= EQUIPMENT_GRID_ROWS || next >= EQUIPMENT_ITEM_COUNT)
+		row < 0 || row >= EQUIPMENT_GRID_ROWS || next >= CL_EquipmentSlots())
 		return slot;
 
 	return next;
@@ -138,13 +183,13 @@ qboolean CL_EquipmentKey(int key, qboolean down)
 		!strcmp(binding, "equipment")) {
 		cl.equipment_open = false;
 	} else if (!strcmp(binding, "+attack") || key == K_ENTER) {
-		int count = cl.stats[cl.equipment_highlight ? STAT_SECGRENADES : STAT_PRIGRENADES];
-		if (count > 0 && (!cl.equipment_highlight || (cl.stats[STAT_GRENADES] & 2))) {
-			in_impulse = cl.equipment_highlight ? 35 : 34;
+		int slot = cl.equipment_highlight;
+		if (CL_EquipmentCanSelect(slot)) {
+			in_impulse = EQUIPMENT_SELECT_IMPULSE + slot;
 			cl.equipment_open = false;
 			cl.equipment_name_until = Sys_FloatTime() + 2;
 		}
-	} else if (strcmp(binding, "+grenade") && strcmp(binding, "+reload") &&
+	} else if (strcmp(binding, "+grenade") && strcmp(binding, "+tactical") && strcmp(binding, "+reload") &&
 		strcmp(binding, "+switch") && strcmp(binding, "+knife")) {
 		return false; // Includes PSP face-button movement and analog movement elsewhere.
 	}
@@ -308,6 +353,8 @@ void IN_JumpDown (void) {KeyDown(&in_jump);}
 void IN_JumpUp (void) {KeyUp(&in_jump);}
 void IN_GrenadeDown (void) {KeyDown(&in_grenade);}
 void IN_GrenadeUp (void) {KeyUp(&in_grenade);}
+void IN_TacticalDown(void) {KeyDown(&in_tactical);}
+void IN_TacticalUp(void) {KeyUp(&in_tactical);}
 void IN_SwitchDown (void) {KeyDown(&in_switch);}
 void IN_SwitchUp (void) {KeyUp(&in_switch);}
 void IN_ReloadDown (void) {KeyDown(&in_reload);}
@@ -801,6 +848,10 @@ void CL_SendMove (usercmd_t *cmd)
 		bits |= 8;
 	in_grenade.state &= ~2;
 
+	if (in_tactical.state & 3)
+		bits |= MOVE_BUTTON_TACTICAL;
+	in_tactical.state &= ~2;
+
 	if (in_switch.state & 3)
 		bits |= 16;
 	in_switch.state &= ~2;
@@ -896,6 +947,8 @@ void CL_InitInput (void)
 	Cmd_AddCommand ("-jump", IN_JumpUp);
 	Cmd_AddCommand ("+grenade", IN_GrenadeDown);
 	Cmd_AddCommand ("-grenade", IN_GrenadeUp);
+	Cmd_AddCommand ("+tactical", IN_TacticalDown);
+	Cmd_AddCommand ("-tactical", IN_TacticalUp);
 	Cmd_AddCommand ("+switch", IN_SwitchDown);
 	Cmd_AddCommand ("-switch", IN_SwitchUp);
 	Cmd_AddCommand ("+reload", IN_ReloadDown);

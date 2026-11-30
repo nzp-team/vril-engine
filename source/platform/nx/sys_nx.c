@@ -297,9 +297,9 @@ void Sys_SetKeys(u64 keys, qboolean state){
 	if( keys & HidNpadButton_Down)
 		Key_Event(K_DOWNARROW, state);
 	if( keys & HidNpadButton_Left)
-		Key_Event(K_LEFTARROW, state);
+		Key_Event(K_DPAD_LEFT, state);
 	if( keys & HidNpadButton_Right)
-		Key_Event(K_RIGHTARROW, state);
+		Key_Event(K_DPAD_RIGHT, state);
 	if( keys & HidNpadButton_Y)
 		Key_Event(K_LEFTFACE, state);
 	if( keys & HidNpadButton_X)

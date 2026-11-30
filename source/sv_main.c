@@ -199,6 +199,8 @@ void SV_StartSound (edict_t *entity, int channel, char *sample, int volume,
 		field_mask |= SND_FOLLOW;
 	if (flags & SOUNDFLAG_NODISTANCE)
 		field_mask |= SND_NODISTANCE;
+	if (flags & SOUNDFLAG_KEEP_INAUDIBLE)
+		field_mask |= SND_KEEP_INAUDIBLE;
 
 // directed messages go only to the entity the are targeted on
 	MSG_WriteByte (&sv.datagram, svc_sound);
@@ -794,7 +796,7 @@ void SV_WriteClientdataToMessage (edict_t *ent, sizebuf_t *msg)
 		MSG_WriteChar (msg, ent->v.idealpitch);
 
 	if (bits & SU_PERKS)
-		MSG_WriteLong (msg, ent->v.perks);
+		MSG_WriteShort (msg, ent->v.perks);
 
 	for (i=0 ; i<3 ; i++)
 	{
@@ -825,8 +827,7 @@ void SV_WriteClientdataToMessage (edict_t *ent, sizebuf_t *msg)
 	MSG_WriteByte (msg, ent->v.weapon);
 	MSG_WriteByte (msg, pr_global_struct->rounds);
 	MSG_WriteByte (msg, pr_global_struct->rounds_change);
-	MSG_WriteByte (msg, ent->v.x2_icon);
-	MSG_WriteByte (msg, ent->v.insta_icon);
+	MSG_WriteShort (msg, ent->v.powerup_icons);
 	MSG_WriteByte (msg, ent->v.progress_bar);
 	MSG_WriteShort (msg, SV_ModelIndex(PR_GetString(ent->v.weapon2model)));
 	MSG_WriteByte (msg, ent->v.weapon2skin);
@@ -874,6 +875,20 @@ qboolean SV_SendClientDatagram (client_t *client)
 	}
 
 	return true;
+}
+
+void SV_WriteEquipmentStats(client_t *client, qboolean force)
+{
+	for (int i = 0; i < MAX_PLAYER_EQUIPMENT; i++) {
+		eval_t *field = GETEDICTFIELDVALUE(client->edict, eval_equipment_hud[i]);
+		int value = field ? (int)field->_float : 0;
+		if (!force && value == client->old_equipment_hud[i])
+			continue;
+		MSG_WriteByte(&client->message, svc_updatestat);
+		MSG_WriteByte(&client->message, STAT_EQUIPMENT_FIRST + i);
+		MSG_WriteLong(&client->message, value);
+		client->old_equipment_hud[i] = value;
+	}
 }
 
 /*
@@ -1007,6 +1022,7 @@ void SV_SendClientMessages (void)
 
 		if (host_client->spawned)
 		{
+			SV_WriteEquipmentStats(host_client, false);
 			if (!SV_SendClientDatagram (host_client))
 				continue;
 		}

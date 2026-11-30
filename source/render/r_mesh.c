@@ -324,9 +324,17 @@ void R_BuildAliasMesh(model_t *model, aliashdr_t *header)
             }
         }
         cmds[target] = 0;
-        if (header->numposes > 1)
+        if (header->numposes > 1) {
+            if (header->numverts < numorder) {
+                remap = Hunk_Alloc(numorder * sizeof(*remap));
+                header->command_remap = (byte *)remap - (byte *)header;
+                header->poseverts = header->numverts;
+                for (i = 0; i < numorder; i++)
+                    remap[i] = vertexorder[i];
+            }
             header->posedata = R_StoreAliasPoses(header, (const trivertx_t *const *)poseverts,
-                header->numposes, numorder, vertexorder, &header->posemap);
+                header->numposes, header->poseverts, header->command_remap ? NULL : vertexorder, &header->posemap);
+        }
         return;
     }
     header->poseverts = numorder;

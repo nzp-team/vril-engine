@@ -143,8 +143,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #define	STAT_ACTIVEWEAPON		10
 #define	STAT_ROUNDS				11
 #define	STAT_ROUNDCHANGE		12
-#define	STAT_X2					13
-#define	STAT_INSTA				14
+#define STAT_POWERUP_ICONS       13
 #define	STAT_PRIGRENADES		15
 #define	STAT_WEAPON2			17
 #define	STAT_WEAPON2SKIN		18
@@ -155,10 +154,33 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #define STAT_GUNGAME_IDX		23
 #define STAT_GUNGAME_SCOREGOAL	24
 #define STAT_EQUIPMENT 			25
+#define STAT_EQUIPMENT_FIRST     26
+#define STAT_VIEWMODEL2_SPIN     30
+#define STAT_GAMEOVER           31
 
-#define EQUIPMENT_BETTY 		1
-#define EQUIPMENT_ALLOWED 		2
-#define EQUIPMENT_SUPPORTED 	16
+#define GAMEOVER_DEATH   1
+#define GAMEOVER_CAMERAS 2
+
+#define PU_ICON_DOUBLEPOINTS (1 << 0)
+#define PU_ICON_INSTAKILL (1 << 1)
+#define PU_ICON_FIRESALE (1 << 2)
+#define PU_ICON_BONFIRESALE (1 << 3)
+#define PU_ICON_DEATHMACHINE (1 << 4)
+
+#define MAX_PLAYER_EQUIPMENT 4
+
+#define EQUIPMENT_ALLOWED 2
+#define EQUIPMENT_SUPPORTED 16
+#define EQUIPMENT_UNDERBARREL_HINT 32
+#define EQUIPMENT_UNDERBARREL_ACTIVE 64
+#define EQUIPMENT_SELECT_IMPULSE 40
+
+#define EQUIPMENT_FRAG 1
+#define EQUIPMENT_BETTY 2
+#define EQUIPMENT_MONKEY 3
+#define EQUIPMENT_STICKY 4
+#define EQUIPMENT_UNDERBARREL 5
+#define MAX_EQUIPMENT_TYPES 5
 
 // Gamemodes 
 #define GAMEMODE_CLASSIC        0
@@ -233,6 +255,9 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #define W_RAYMK2	   60
 #define W_PORTERMK2	   61
+#define W_DEATH        64
+#define W_M16          65
+#define W_SKULL        66
 
 #define W_NOWEP   420
 

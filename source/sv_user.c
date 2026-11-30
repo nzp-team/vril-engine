@@ -329,7 +329,8 @@ void SV_AirMove (void)
 	vec3_t		wishvel;
 	float		fmove, smove;
 
-	AngleVectors (sv_player->v.angles, forward, right, up);
+	qboolean noclip = sv_player->v.movetype == MOVETYPE_NOCLIP;
+	AngleVectors (noclip ? sv_player->v.v_angle : sv_player->v.angles, forward, right, up);
 
 	fmove = cmd.forwardmove;
 	smove = cmd.sidemove;
@@ -341,7 +342,9 @@ void SV_AirMove (void)
 	for (i=0 ; i<3 ; i++)
 		wishvel[i] = forward[i]*fmove + right[i]*smove;
 
-	if ( (int)sv_player->v.movetype != MOVETYPE_WALK)
+	if (noclip)
+		wishvel[2] += cmd.upmove;
+	else if ((int)sv_player->v.movetype != MOVETYPE_WALK)
 		wishvel[2] = cmd.upmove;
 	else
 		wishvel[2] = 0;
@@ -354,8 +357,8 @@ void SV_AirMove (void)
 		wishspeed = sv_maxspeed.value;
 	}
 
-	if ( sv_player->v.movetype == MOVETYPE_NOCLIP)
-	{	// noclip
+	if (noclip)
+	{
 		VectorCopy (wishvel, velocity);
 	}
 	else if ( onground )
@@ -473,8 +476,11 @@ void SV_ReadClientMove (usercmd_t *move)
 	host_client->edict->v.button7 = (bits & 128)>>1;
 	host_client->edict->v.button8 = (bits & 256)>>1;
 	host_client->edict->v.button9 = (bits & 512)>>1;
+	
 	if ((val = GETEDICTFIELDVALUE(host_client->edict, eval_is_using_mouse)))
 		val->_float = (bits & 1024) != 0;
+	
+	host_client->edict->v.button_tactical = (bits & MOVE_BUTTON_TACTICAL) != 0;
 
 	i = MSG_ReadByte ();
 	if (i)

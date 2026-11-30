@@ -96,7 +96,13 @@ char *svc_strings[] =
 	"svc_updatescorestats",
 	"svc_registeruseprint",
 	"svc_hudconfig",
-	[svc_spawnstatic2] = "svc_spawnstatic2"
+	[svc_spawnstatic2] = "svc_spawnstatic2",
+	[svc_equipmentname] = "svc_equipmentname",
+	[svc_bankbalance] = "svc_bankbalance",
+	[svc_lockerweapon] = "svc_lockerweapon",
+	[svc_inventory] = "svc_inventory",
+	[svc_progresslabel] = "svc_progresslabel",
+	[svc_gameovercamera] = "svc_gameovercamera"
 };
 
 //=============================================================================
@@ -160,6 +166,9 @@ void CL_ParseStartSoundPacket(void)
 	flags = field_mask & SND_FOLLOW ? SOUNDFLAG_FOLLOW : 0;
 	if (field_mask & SND_NODISTANCE)
 		flags |= SOUNDFLAG_NODISTANCE;
+
+	if (field_mask & SND_KEEP_INAUDIBLE)
+		flags |= SOUNDFLAG_KEEP_INAUDIBLE;
 
 	channel = MSG_ReadShort ();
 	sound_num = MSG_ReadShort ();
@@ -334,11 +343,13 @@ void CL_ParseServerInfo (void)
 
 // parse protocol version number
 	i = MSG_ReadLong ();
-	if (i != PROTOCOL_VERSION)
+	if (i != PROTOCOL_VERSION && !(cls.demoplayback && (i >= PROTOCOL_LONG_PERKS && i < PROTOCOL_VERSION)))
 	{
 		Con_Printf ("Server returned version %i, not %i", i, PROTOCOL_VERSION);
 		return;
 	}
+
+	cl.protocol = i;
 
 // parse maxclients
 	cl.maxclients = MSG_ReadByte ();
@@ -748,7 +759,7 @@ void CL_ParseClientdata (int bits)
 
 
 	if (bits & SU_PERKS)
-		i = MSG_ReadLong ();
+		i = cl.protocol == PROTOCOL_LONG_PERKS ? MSG_ReadLong() : (MSG_ReadShort() & 0xffff);
 	else
 		i = 0;
 	if (cl.perks != i)
@@ -870,13 +881,16 @@ void CL_ParseClientdata (int bits)
 	if (cl.stats[STAT_ROUNDCHANGE] != i)
 		cl.stats[STAT_ROUNDCHANGE] = i;
 
-	i = MSG_ReadByte ();
-	if (cl.stats[STAT_X2] != i)
-		cl.stats[STAT_X2] = i;
-
-	i = MSG_ReadByte ();
-	if (cl.stats[STAT_INSTA] != i)
-		cl.stats[STAT_INSTA] = i;
+	if (cl.protocol > PROTOCOL_FIRE_SALE_STAT) {
+		cl.stats[STAT_POWERUP_ICONS] = MSG_ReadShort () & 0xffff;
+	} else {
+		int icons = cl.stats[STAT_POWERUP_ICONS] & PU_ICON_FIRESALE;
+		if (MSG_ReadByte ())
+			icons |= PU_ICON_DOUBLEPOINTS;
+		if (MSG_ReadByte ())
+			icons |= PU_ICON_INSTAKILL;
+		cl.stats[STAT_POWERUP_ICONS] = icons;
+	}
 
 	i = MSG_ReadByte ();
 	if (cl.progress_bar != i)
@@ -1092,7 +1106,7 @@ void CL_ParseServerMessage (void)
 
 		case svc_version:
 			i = MSG_ReadLong ();
-			if (i != PROTOCOL_VERSION)
+			if (i != PROTOCOL_VERSION && !(cls.demoplayback && (i >= PROTOCOL_LONG_PERKS && i < PROTOCOL_VERSION)))
 				Host_Error ("CL_ParseServerMessage: Server is protocol %i instead of %i\n", i, PROTOCOL_VERSION);
 			break;
 
@@ -1121,6 +1135,41 @@ void CL_ParseServerMessage (void)
 			useprint_blue = MSG_ReadByte ();
 			HUD_RegisterUsePrint (useprint_index, useprint_text, useprint_red,
 				useprint_green, useprint_blue);
+			break;
+		case svc_equipmentname:
+		{
+			int index = MSG_ReadByte();
+			char *name = MSG_ReadString();
+
+			if (index < 0 || index >= MAX_EQUIPMENT_TYPES)
+				Host_Error("svc_equipmentname: invalid index %i", index);
+
+			Q_strncpyz(cl.equipment_names[index], name, sizeof(cl.equipment_names[index]));
+			break;
+		}
+		case svc_bankbalance:
+			CL_ParseLocalSave(false);
+			break;
+		case svc_progresslabel:
+			Q_strncpyz(cl.progress_label, MSG_ReadString(), sizeof(cl.progress_label));
+			break;
+		case svc_gameovercamera:
+			cl.gameover_camera.start = MSG_ReadFloat();
+			cl.gameover_camera.duration = MSG_ReadFloat();
+			for (i = 0; i < 3; i++)
+				cl.gameover_camera.origin[i] = MSG_ReadFloat();
+			for (i = 0; i < 3; i++)
+				cl.gameover_camera.angles[i] = MSG_ReadFloat();
+			for (i = 0; i < 3; i++)
+				cl.gameover_camera.velocity[i] = MSG_ReadFloat();
+			for (i = 0; i < 3; i++)
+				cl.gameover_camera.avelocity[i] = MSG_ReadFloat();
+			break;
+		case svc_inventory:
+			HUD_ParseInventory();
+			break;
+		case svc_lockerweapon:
+			CL_ParseLocalSave(true);
 			break;
 		case svc_hudconfig:
 			hud_config_index = MSG_ReadByte();
@@ -1172,8 +1221,10 @@ void CL_ParseServerMessage (void)
 
 		case svc_screenflash:
 			screenflash_color = MSG_ReadByte();
-			screenflash_duration = sv.time + MSG_ReadByte();
+			i = MSG_ReadByte();
 			screenflash_type = MSG_ReadByte();
+			screenflash_duration = sv.time + ((screenflash_type & SCREENFLASH_CENTISECONDS) ? i / 100.0 : i);
+			screenflash_type &= ~SCREENFLASH_CENTISECONDS;
 			screenflash_worktime = 0;
 			screenflash_starttime = sv.time;
 
@@ -1303,7 +1354,32 @@ void CL_ParseServerMessage (void)
 			i = MSG_ReadByte ();
 			if (i < 0 || i >= MAX_CL_STATS)
 				Sys_Error ("svc_updatestat: %i is invalid", i);
-			cl.stats[i] = MSG_ReadLong ();
+
+			int value = MSG_ReadLong ();
+			if (cl.protocol == PROTOCOL_FIRE_SALE_STAT && i == 29) {
+				cl.stats[STAT_POWERUP_ICONS] &= ~PU_ICON_FIRESALE;
+				if (value)
+					cl.stats[STAT_POWERUP_ICONS] |= PU_ICON_FIRESALE;
+				break;
+			}
+
+			if (i == STAT_EQUIPMENT && ((cl.stats[i] ^ value) & EQUIPMENT_UNDERBARREL_HINT))
+				cl.underbarrel_hint_until = Sys_FloatTime() + 4;
+
+			if (i >= STAT_EQUIPMENT_FIRST && i < STAT_EQUIPMENT_FIRST + MAX_PLAYER_EQUIPMENT && cl.stats[i] != value)
+				HUD_Change_time = Sys_FloatTime() + 7;
+
+			if (i == STAT_GAMEOVER && value == GAMEOVER_DEATH && cl.stats[i] != value)
+				cl.gameover_death_time = cl.time;
+
+			if (i == STAT_VIEWMODEL2_SPIN) {
+				if (cl.stats[i] > 0 && value > 0)
+					cl.viewmodel2_angle = fmod((double)cl.viewmodel2_angle + (cl.time - cl.viewmodel2_spin_time) * (cl.stats[i] - 1), 360.0);
+				else
+					cl.viewmodel2_angle = 0;
+				cl.viewmodel2_spin_time = cl.time;
+			}
+			cl.stats[i] = value;
 			break;
 
 		case svc_spawnstaticsound:

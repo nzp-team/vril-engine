@@ -989,6 +989,7 @@ void Host_Shutdown(void)
 
 	SList_Shutdown();
 
+	CL_SavePending(true);
 	Host_WriteConfiguration ();
 
 	Music_Shutdown ();

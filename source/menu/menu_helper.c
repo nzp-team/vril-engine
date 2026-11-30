@@ -67,10 +67,14 @@ void Menu_InitStockMaps (void)
 	num_stock_maps = sizeof(stock_maps)/sizeof(stock_maps[0]);
 
 	for (int i = 0; i < num_stock_maps; i++) {
+		stock_maps[i].array_index = -1;
 		for (int j = 0; j < num_user_maps; j++) {
-			if(!strcmp(stock_maps[i].bsp_name, custom_maps[j].map_name)) {
+			if (!strcmp(stock_maps[i].bsp_name, custom_maps[j].map_name)) {
 				stock_maps[i].array_index = j;
+				break;
 			}
+			if (stock_maps[i].array_index < 0 && !Q_strcasecmp(stock_maps[i].bsp_name, custom_maps[j].map_name))
+				stock_maps[i].array_index = j;
 		}
 	}
 }
@@ -78,9 +82,9 @@ void Menu_InitStockMaps (void)
 qboolean Menu_IsStockMap (char *bsp_name)
 {
 	for (int i = 0; i < num_stock_maps; i++) {
-		if (!strcmp(stock_maps[i].bsp_name, bsp_name)) {
+		int index = stock_maps[i].array_index;
+		if (index >= 0 && !strcmp(custom_maps[index].map_name, bsp_name))
 			return true;
-		}
 	}
 
 	return false;
@@ -510,11 +514,11 @@ void Menu_DrawCustomBackground (qboolean draw_images)
 		float alphaf = 0;
 
 		if (elapsed_background_time < 1.0f) {
-			alphaf = 1.0f - (float)sin((elapsed_background_time / 1.0f) * ((float)M_PI / 2));  // Opacity from 1 -> 0
+			alphaf = 1.0f - sinf(elapsed_background_time * ((float)M_PI / 2));  // Opacity from 1 -> 0
 		} else if (elapsed_background_time < 6.0f) {
 			alphaf = 0.0f;
 		} else if (elapsed_background_time < 7.0f) {
-			alphaf = (float)sin(((elapsed_background_time - 6.0f) / 1.0f) * ((float)M_PI / 2));  // Opacity from 0 -> 1
+			alphaf = sinf((elapsed_background_time - 6.0f) * ((float)M_PI / 2));  // Opacity from 0 -> 1
 		}
 
 		if (alphaf < 0.0f) alphaf = 0.0f;
@@ -567,7 +571,7 @@ void Menu_DrawButton (int order, int button_index, char* button_name, char* butt
 	current_menu.button[button_index].width = UI_W(141);
 	current_menu.button[button_index].height = UI_H(_CHAR_HEIGHT + 8);
 	if (order < 0)
-		current_menu.button[button_index].y = vid.height - UI_Y(y_pos + _CHAR_HEIGHT + 4);
+		current_menu.button[button_index].y = vid.height - UI_Y(y_pos + 4);
 	else
 		current_menu.button[button_index].y = UI_Y(y_pos - 4);
 
@@ -660,10 +664,8 @@ void Menu_DrawBioButton (int order, int button_index, char* name, char* map, int
 Menu_DrawMapButton
 ======================
 */
-void Menu_DrawMapButton (int order, int button_index, int usermap_index, int map_category, char* bsp_name, void *on_activate)
+void Menu_DrawMapButton (int order, int button_index, int index, int map_category, void *on_activate)
 {
-	int i;
-	int index = 0;
 	char *button_name;
 	char *final_name;
 	int desc_y_factor = 10*vid.scale;
@@ -675,17 +677,6 @@ void Menu_DrawMapButton (int order, int button_index, int usermap_index, int map
 
 	int x_pos = map_region_center - ((image_width/vid.scale)/2);
 	int y_pos = 40*vid.scale;
-
-	// if this is a stock map
-	if (usermap_index < 0) {
-		for (i = 0; i < num_stock_maps; i++) {
-			if (stock_maps[i].bsp_name == bsp_name) {
-				index = stock_maps[i].array_index;
-			}
-		}
-	} else {
-		index = usermap_index;
-	}
 
 	button_name = custom_maps[index].map_name_pretty;
 	if (button_name == NULL) {

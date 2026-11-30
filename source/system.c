@@ -20,12 +20,53 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 */
 // system.c -- Common system functions
 
+#include <errno.h>
 #include <stdarg.h>
 
 #include "nzportable_def.h"
 #include "_build_info.h"
 
+#if defined(_WIN32) && defined(PLATFORM_SDL)
+#include <windows.h>
+#endif
+
 void Sys_SystemError(char *error);
+
+static qboolean Sys_ReplaceFile(const char *source, const char *destination)
+{
+#if defined(_WIN32) && defined(PLATFORM_SDL)
+    if (MoveFileExA(source, destination, MOVEFILE_REPLACE_EXISTING))
+        return true;
+    Con_DPrintf("Could not replace %s: Windows error %lu\n", destination, (unsigned long)GetLastError());
+#else
+    if (rename(source, destination) == 0)
+        return true;
+    Con_DPrintf("Could not replace %s: %s\n", destination, strerror(errno));
+#endif
+    return false;
+}
+
+qboolean Sys_WriteFileAtomic(const char *path, const char *temp, const void *data, size_t length)
+{
+    FILE *file = fopen(temp, "wb");
+    if (!file)
+    {
+        Con_DPrintf("Could not open %s: %s\n", temp, strerror(errno));
+        return false;
+    }
+
+    qboolean written = fwrite(data, 1, length, file) == length;
+    if (fclose(file))
+        written = false;
+
+    if (written && Sys_ReplaceFile(temp, path))
+        return true;
+    if (!written)
+        Con_DPrintf("Could not write %s\n", temp);
+
+    remove(temp);
+    return false;
+}
 
 static qboolean sys_capturing_error;
 static char sys_error_details[8192];

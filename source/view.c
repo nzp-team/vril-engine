@@ -929,6 +929,37 @@ void V_CalcIntermissionRefdef (void)
 	v_idlescale.value = old;
 }
 
+static void V_CalcGameOverRefdef (void)
+{
+	entity_t *ent = &cl_entities[cl.viewentity];
+	entity_t *view = &cl.viewent;
+
+	cl.viewent2.model = NULL;
+	view->model = NULL;
+
+	if (cl.stats[STAT_GAMEOVER] == GAMEOVER_CAMERAS && cl.gameover_camera.duration > 0) {
+		float elapsed = CLAMP(0.0f, (float)(cl.time - (double)cl.gameover_camera.start), cl.gameover_camera.duration);
+		VectorMA(cl.gameover_camera.origin, elapsed, cl.gameover_camera.velocity, r_refdef.vieworg);
+		VectorMA(cl.gameover_camera.angles, elapsed, cl.gameover_camera.avelocity, r_refdef.viewangles);
+		return;
+	}
+
+	VectorCopy(ent->origin, r_refdef.vieworg);
+	r_refdef.vieworg[2] += cl.viewheight;
+	VectorCopy(ent->angles, r_refdef.viewangles);
+
+	if (cl.stats[STAT_GAMEOVER] != GAMEOVER_DEATH)
+		return;
+
+	view->model = cl.model_precache[cl.stats[STAT_WEAPON]];
+	view->frame = cl.stats[STAT_WEAPONFRAME];
+	view->skinnum = 0;
+	view->colormap = vid.colormap;
+	VectorCopy(r_refdef.vieworg, view->origin);
+	VectorCopy(r_refdef.viewangles, view->angles);
+	view->angles[PITCH] = -view->angles[PITCH];
+}
+
 /*
 ==================
 V_CalcRefdef
@@ -1615,7 +1646,11 @@ void V_RenderView (void)
 		Cvar_Set ("scr_ofsz", "0");
 	}
 
-	if (cl.intermission)
+	if (cl.stats[STAT_GAMEOVER])
+	{
+		V_CalcGameOverRefdef ();
+	}
+	else if (cl.intermission)
 	{	// intermission / finale rendering
 		V_CalcIntermissionRefdef ();
 	}

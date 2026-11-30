@@ -27,6 +27,8 @@ qboolean Sys_CaptureErrorOutput(const char *text);
 qboolean Sys_ErrorPage(const char *error, int page, int columns, int rows,
     char *text, size_t size);
 
+qboolean Sys_WriteFileAtomic(const char *path, const char *temp, const void *data, size_t length);
+
 extern qboolean vid_headless;
 
 #define Sys_Error(message, ...) Sys_PrintError(__func__, __FILE__, __LINE__, message, ##__VA_ARGS__)

@@ -86,28 +86,28 @@ Test_Pathfind_Error(const char * kind, int from, int to, float expected, float a
     cJSON_AddStringToObject(entry, "phase", phase == 1 ? "all_open" : phase == 2 ? "zombie_walk" : "current");
     cJSON_AddNumberToObject(entry, "source", from);
     cJSON_AddNumberToObject(entry, "destination", to);
-    cJSON_AddNumberToObject(entry, "expected", expected);
-    cJSON_AddNumberToObject(entry, "actual", actual);
+    cJSON_AddNumberToObject(entry, "expected", (double)expected);
+    cJSON_AddNumberToObject(entry, "actual", (double)actual);
 
     if (from >= 0 && from < count) {
         cJSON * position = cJSON_AddArrayToObject(entry, "source_origin");
 
         for (axis = 0; axis < 3; axis++)
-            cJSON_AddItemToArray(position, cJSON_CreateNumber(graph[from].origin[axis]));
+            cJSON_AddItemToArray(position, cJSON_CreateNumber((double)graph[from].origin[axis]));
     }
 
     if (to >= 0 && to < count) {
         cJSON * position = cJSON_AddArrayToObject(entry, "destination_origin");
 
         for (axis = 0; axis < 3; axis++)
-            cJSON_AddItemToArray(position, cJSON_CreateNumber(graph[to].origin[axis]));
+            cJSON_AddItemToArray(position, cJSON_CreateNumber((double)graph[to].origin[axis]));
     }
 
     if (phase == 2) {
         cJSON * position = cJSON_AddArrayToObject(entry, "stopped_origin");
 
         for (axis = 0; axis < 3; axis++)
-            cJSON_AddItemToArray(position, cJSON_CreateNumber(stopped_origin[axis]));
+            cJSON_AddItemToArray(position, cJSON_CreateNumber((double)stopped_origin[axis]));
     }
 
     if (phase == 2 && strcmp(kind, "walk_invalid_start")) {
@@ -118,14 +118,14 @@ Test_Pathfind_Error(const char * kind, int from, int to, float expected, float a
         VectorNormalize(direction);
         VectorMA(stopped_origin, 32, direction, end);
         trace = SV_Move(stopped_origin, ai_hull_mins, ai_hull_maxs, end, MOVE_NOMONSTERS, walk_actor);
-        cJSON_AddNumberToObject(entry, "movement_fraction", trace.fraction);
+        cJSON_AddNumberToObject(entry, "movement_fraction", (double)trace.fraction);
         cJSON_AddStringToObject(entry, "movement_blocker", trace.ent ? PR_GetString(trace.ent->v.classname) : "");
         cJSON_AddStringToObject(entry, "movement_blocker_model", trace.ent ? PR_GetString(trace.ent->v.model) : "");
 
         cJSON * position = cJSON_AddArrayToObject(entry, "goal_origin");
 
         for (axis = 0; axis < 3; axis++)
-            cJSON_AddItemToArray(position, cJSON_CreateNumber(walk_goal[axis]));
+            cJSON_AddItemToArray(position, cJSON_CreateNumber((double)walk_goal[axis]));
     }
 
     if (!strcmp(kind, "walk_invalid_start")) {
@@ -138,8 +138,8 @@ Test_Pathfind_Error(const char * kind, int from, int to, float expected, float a
         cJSON_AddStringToObject(entry, "blocker", trace.ent ? PR_GetString(trace.ent->v.classname) : "worldspawn");
 
         for (axis = 0; axis < 3; axis++) {
-            cJSON_AddItemToArray(mins, cJSON_CreateNumber(ai_hull_mins[axis]));
-            cJSON_AddItemToArray(maxs, cJSON_CreateNumber(ai_hull_maxs[axis]));
+            cJSON_AddItemToArray(mins, cJSON_CreateNumber((double)ai_hull_mins[axis]));
+            cJSON_AddItemToArray(maxs, cJSON_CreateNumber((double)ai_hull_maxs[axis]));
         }
     }
 
@@ -172,7 +172,7 @@ Test_Pathfind_Graph(void)
         cJSON_AddBoolToObject(node, "open", graph[i].open);
         cJSON_AddStringToObject(node, "tag", graph[i].special);
         for (int axis = 0; axis < 3; axis++)
-            cJSON_AddItemToArray(origin, cJSON_CreateNumber(graph[i].origin[axis]));
+            cJSON_AddItemToArray(origin, cJSON_CreateNumber((double)graph[i].origin[axis]));
         for (int link = 0; link < 8; link++)
             if (graph[i].target[link] >= 0)
                 cJSON_AddItemToArray(links, cJSON_CreateNumber(graph[i].target[link]));
@@ -600,7 +600,7 @@ PF_pathfind_test(void)
             cJSON_AddNumberToObject(event, "destination", to);
 
             for (axis = 0; axis < 3; axis++)
-                cJSON_AddItemToArray(position, cJSON_CreateNumber(G_VECTOR(OFS_PARM4)[axis]));
+                cJSON_AddItemToArray(position, cJSON_CreateNumber((double)G_VECTOR(OFS_PARM4)[axis]));
             cJSON_AddItemToArray(fall_events, event);
             falls++;
             G_FLOAT(OFS_RETURN) = 1;

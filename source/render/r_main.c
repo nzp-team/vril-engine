@@ -291,7 +291,7 @@ void R_DrawAliasGeometry(aliashdr_t *header, const trivertx_t *first, const triv
         (const unsigned short *)((const byte *)header + header->command_remap) : NULL;
     hyena_morph_mesh_t mesh;
     if (header->command_words) {
-        R_DrawAliasCommands(commands + 1, first, second, blend, header->numposes <= 1, header->command_words);
+        R_DrawAliasCommands(commands + 1, remap, first, second, blend, header->numposes <= 1, header->command_words);
         return;
     }
     mesh.key = header->model;
@@ -822,6 +822,12 @@ static void R_AliasTransform(entity_t *entity, aliashdr_t *header, qboolean limb
     float entity_scale = !entity->scale || entity->scale == ENTSCALE_DEFAULT ? 1 : ENTSCALE_DECODE(entity->scale);
     int axis;
     R_RotateForEntity(entity, 0, limb ? entity->scale : ENTSCALE_DEFAULT);
+    if (entity == &cl.viewent2 && cl.stats[STAT_VIEWMODEL2_SPIN] > 0) {
+        float angle = (double)cl.viewmodel2_angle + (cl.time - cl.viewmodel2_spin_time) * (cl.stats[STAT_VIEWMODEL2_SPIN] - 1);
+        Hyena_MatrixTranslate(0, header->eyeposition[1], header->eyeposition[2]);
+        Hyena_MatrixRotate(angle, 1, 0, 0);
+        Hyena_MatrixTranslate(0, -header->eyeposition[1], -header->eyeposition[2]);
+    }
     VectorCopy(header->scale_origin, origin);
     VectorCopy(header->scale, scale);
     if (!limb) {
@@ -1046,8 +1052,9 @@ void R_DrawEntitiesOnList(void)
 
 static void R_DrawViewEntity(entity_t *entity)
 {
-    if (!r_drawviewmodel.value || chase_active.value || envmap ||
-        !r_drawentities.value || cl.stats[STAT_HEALTH] <= 0 || !entity->model)
+    qboolean death_animation = cl.stats[STAT_GAMEOVER] == GAMEOVER_DEATH;
+    if (!r_drawviewmodel.value || envmap || !r_drawentities.value || !entity->model ||
+        (!death_animation && (chase_active.value || cl.stats[STAT_HEALTH] <= 0)))
         return;
     currententity = entity;
     entity->renderamt = cl_entities[cl.viewentity].renderamt;

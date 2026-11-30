@@ -38,6 +38,7 @@ void
 HUD_Hitmark(int type);
 void
 HUD_NewMap(void);
+void HUD_ParseInventory(void);
 
 extern double HUD_Change_time;
 
@@ -56,7 +57,8 @@ extern int achievement_locked;
 extern char player_name[16];
 extern double nameprint_time;
 
-extern int perk_order[8];
+#define HUD_MAX_PERKS 9
+extern int perk_order[HUD_MAX_PERKS];
 extern int current_perk_order;
 extern int perk_orientation;
 extern double crosshair_spread_time;

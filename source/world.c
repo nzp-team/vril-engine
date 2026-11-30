@@ -1035,6 +1035,9 @@ void SV_ClipToLinks ( areanode_t *node, moveclip_t *clip )
 		if (clip->type == MOVE_NOMONSTERS && touch->v.solid != SOLID_BSP)
 			continue;
 
+		if (touch->v.solid == SOLID_TRACE && (!VectorCompare(clip->mins, vec3_origin) || !VectorCompare(clip->maxs, vec3_origin)))
+			continue;
+
 		if (clip->boxmins[0] > touch->v.absmax[0]
 		|| clip->boxmins[1] > touch->v.absmax[1]
 		|| clip->boxmins[2] > touch->v.absmax[2]

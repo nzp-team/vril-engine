@@ -418,6 +418,8 @@ DecalClipLeaf(decal_t * dec, mleaf_t * leaf)
     for (c = 0 ; c < leaf->nummarksurfaces ; c++, surf++) {
         int i, count;
         msurface_t * surface = *surf;
+        if (surface->flags & SURF_DRAWSKY)
+            continue;
         for (i = 0; i < surface->numedges && i < 64; ++i) {
             int edge_index   = cl.worldmodel->surfedges[surface->firstedge + i];
             medge_t * edge   = &cl.worldmodel->edges[edge_index < 0 ? -edge_index : edge_index];

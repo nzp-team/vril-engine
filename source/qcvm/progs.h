@@ -53,6 +53,7 @@ extern	int	eval_gravity;
 extern  int eval_idealpitch, eval_pitch_speed;
 extern int eval_path_direct_retry_time;
 extern int eval_is_using_mouse;
+extern int eval_equipment_hud[MAX_PLAYER_EQUIPMENT];
 // Half_life modes. Crow_bar
 extern	int	eval_renderamt, eval_rendermode, eval_rendercolor;
 

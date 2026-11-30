@@ -268,7 +268,7 @@ void Key_Console (int key)
 		}
 	}
 
-	if (key == '\b' || key == K_LEFTARROW) {
+	if (key == '\b' || key == K_LEFTARROW || key == K_DPAD_LEFT) {
 		if (key_linepos > 1)
 			key_linepos--;
 		return;
@@ -920,6 +920,13 @@ void Key_Init (void)
 	Cmd_AddCommand ("bindhold",Key_BindHold_f);
 	Cmd_AddCommand ("unbind",Key_Unbind_f);
 	Cmd_AddCommand ("unbindall",Key_Unbindall_f);
+
+	Key_SetBinding(K_TAB, "+showscores");
+#if defined(__PSP__) || defined(__3DS__)
+	Key_SetHoldBinding(K_START, "+showscores");
+#else
+	Key_SetBinding(K_SELECT, "togglescores");
+#endif
 }
 
 /*
@@ -975,7 +982,7 @@ void Key_Event (int key, qboolean down)
 
 		// A key with both bindings is a tap/hold pair. Delay the normal action
 		// until release; if the hold threshold is reached, run only the hold action.
-		defernormal[key] = keybindings[key] && *keybindings[key];
+		defernormal[key] = key == K_START || (keybindings[key] && *keybindings[key]);
 	}
 	lastkey = key;
 
@@ -996,7 +1003,8 @@ void Key_Event (int key, qboolean down)
 
 	if (!down) {
 		if (holdstart[key]) {
-			if (!holdfired[key] && Sys_FloatTime() - holdstart[key] >= HOLD_BIND_TIME) {
+			if (!holdfired[key] && (key != K_START || (key_dest == key_game && !con_forcedup)) &&
+				Sys_FloatTime() - holdstart[key] >= HOLD_BIND_TIME) {
 				Key_RunBinding (holdbindings[key], key);
 				holdfired[key] = true;
 			}
@@ -1004,7 +1012,11 @@ void Key_Event (int key, qboolean down)
 				sprintf (cmd, "-%s %i\n", holdbindings[key] + 1, key);
 				Cbuf_AddText (cmd);
 			}
-			if (defernormal[key] && !holdfired[key]) {
+			if (key == K_START) {
+				if (!holdfired[key] && key_dest == key_game && !con_forcedup)
+					Cbuf_AddText("togglemenu\n");
+				defernormal[key] = false;
+			} else if (defernormal[key] && !holdfired[key]) {
 				Key_RunBinding (keybindings[key], key);
 				if (keybindings[key] && keybindings[key][0] == '+') {
 					sprintf (cmd, "-%s %i\n", keybindings[key] + 1, key);
@@ -1040,6 +1052,9 @@ void Key_Event (int key, qboolean down)
 	// handle escape specialy, so the user can never unbind it
 	//
 	
+	if (key == K_START && holdstart[key])
+		return;
+
 	if (key == K_ESCAPE || key == K_START)
 	{
 		if (!down)

@@ -178,19 +178,6 @@ R_CopyWorldSurfaceVertices(const msurface_t * surface, world_vertex_t * vertices
 }
 
 static void
-R_BeginWorldSurfaces(void)
-{
-    if (world_layout.alpha_test_all) {
-        Hyena_InvalidateTextureBinding();
-        Hyena_EnableCapability(HYE_ALPHA_TEST);
-        Hyena_AlphaFunction(HYE_GREATER, 0xaa / 255.0f);
-        Hyena_SetTextureMode(HYE_MODULATE);
-        Hyena_SetColor(1, 1, 1, 1);
-    }
-    Hyena_BeginArrays(HYE_ARRAY_POSITION | HYE_ARRAY_UV);
-}
-
-static void
 R_EndWorldSurfaces(void)
 {
     if (world_layout.alpha_test_all) {
@@ -576,6 +563,14 @@ R_DrawWorldBatches(void)
     if (!count)
         return;
 
+    if (world_layout.alpha_test_all) {
+        Hyena_InvalidateTextureBinding();
+        Hyena_EnableCapability(HYE_ALPHA_TEST);
+        Hyena_AlphaFunction(HYE_GREATER, 0xaa / 255.0f);
+        Hyena_SetTextureMode(HYE_MODULATE);
+        Hyena_SetColor(1, 1, 1, 1);
+    }
+
     R_BeginWorldIndices(world_base_indices, count);
 
     for (page = 0; page < world_cache_pages; ++page) {
@@ -799,7 +794,7 @@ R_DrawTextureChains(void)
     texture_t * texture;
     msurface_t * surface, * next;
 
-    R_BeginWorldSurfaces();
+    Hyena_BeginArrays(HYE_ARRAY_POSITION | HYE_ARRAY_UV);
     for (i = 0; i < cl.worldmodel->numtextures; ++i) {
         texture = cl.worldmodel->textures[i];
         if (!texture || !texture->texturechain)

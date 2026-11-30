@@ -22,11 +22,39 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 //=============================================================================
 /* STOCK MAPS MENU */
 
+#define STOCK_MAPS_PER_PAGE 6
+
+static int stock_maps_page;
+
+static void Menu_StockMaps_NextPage(void)
+{
+    stock_maps_page++;
+    Menu_ResetMenuButtons();
+}
+
+static void Menu_StockMaps_PrevPage(void)
+{
+    stock_maps_page--;
+    Menu_ResetMenuButtons();
+}
+
 void Menu_StockMaps_SetMap (void)
 {
-    Map_SetDefaultValues();
-    current_selected_bsp = stock_maps[current_menu.cursor].bsp_name;
-    Menu_Lobby_Set();
+    int button = current_menu.cursor;
+    int first = stock_maps_page * STOCK_MAPS_PER_PAGE;
+    int end = min(first + STOCK_MAPS_PER_PAGE, num_stock_maps);
+
+    for (int i = first; i < end; i++) {
+        int index = stock_maps[i].array_index;
+        if (index < 0)
+            continue;
+        if (button-- == 0) {
+            Map_SetDefaultValues();
+            current_selected_bsp = custom_maps[index].map_name;
+            Menu_Lobby_Set();
+            return;
+        }
+    }
 }
 
 void Menu_StockMaps_SetRandomMap (void)
@@ -61,7 +89,6 @@ Menu_SinglePlayer_Draw
 */
 void Menu_StockMaps_Draw (void)
 {
-    int     i;
     char*   header_text;
     char*   back_text;
 
@@ -81,14 +108,36 @@ void Menu_StockMaps_Draw (void)
     // Map panel makes the background darker
     Menu_DrawMapPanel();
 
-    for (i = 0; i < num_stock_maps; i++) {
-        Menu_DrawMapButton(i+1, i, -1, stock_maps[i].category, stock_maps[i].bsp_name, Menu_StockMaps_SetMap);
+    int button = 0;
+    int first = stock_maps_page * STOCK_MAPS_PER_PAGE;
+    int end = min(first + STOCK_MAPS_PER_PAGE, num_stock_maps);
+
+    for (int i = first; i < end; i++) {
+        int row = i - first + 1;
+        int index = stock_maps[i].array_index;
+        if (index >= 0)
+            Menu_DrawMapButton(row, button++, index, stock_maps[i].category, Menu_StockMaps_SetMap);
+        else
+            Menu_DrawGreyButton(row, stock_maps[i].bsp_name);
     }
 
-    Menu_DrawDivider(i+1);
+    Menu_DrawDivider(-5.5);
 
-    Menu_DrawButton(i+1.5, i, "USER MAPS", "View User-Created Maps.", Menu_CustomMaps_Set);
-    Menu_DrawButton(i+2.5, i+1, "RANDOM", "Feeling indecisive? Try rolling the dice.", Menu_StockMaps_SetRandomMap);
+    if (end < num_stock_maps)
+        Menu_DrawButton(-5, button++, "NEXT PAGE", "Advance to next Stock Map page.", Menu_StockMaps_NextPage);
+    else
+        Menu_DrawGreyButton(-5, "NEXT PAGE");
 
-    Menu_DrawButton(-1, i+2, "BACK", back_text, Menu_StockMaps_SetMainMenu);
+    if (stock_maps_page > 0)
+        Menu_DrawButton(-4, button++, "PREVIOUS PAGE", "Return to last Stock Map page.", Menu_StockMaps_PrevPage);
+    else
+        Menu_DrawGreyButton(-4, "PREVIOUS PAGE");
+
+    Menu_DrawButton(-3, button++, "USER MAPS", "View User-Created Maps.", Menu_CustomMaps_Set);
+    if (num_user_maps)
+        Menu_DrawButton(-2, button++, "RANDOM", "Feeling indecisive? Try rolling the dice.", Menu_StockMaps_SetRandomMap);
+    else
+        Menu_DrawGreyButton(-2, "RANDOM");
+
+    Menu_DrawButton(-1, button, "BACK", back_text, Menu_StockMaps_SetMainMenu);
 }

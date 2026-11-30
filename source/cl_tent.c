@@ -231,6 +231,20 @@ void CL_ParseTEnt (void)
 		R_RunParticleEffect (pos, impact_dir, 0, 256);
 		//S_StartSound (-1, 0, cl_sfx_r_exp3, pos, 1, 0.5); // NZPFIXME - add raygun hum
 		break;
+	case TE_ELECTRIC_CHERRY: {
+		int radius, owner = 0;
+		float foot_offset = 0;
+		pos[0] = MSG_ReadCoord ();
+		pos[1] = MSG_ReadCoord ();
+		pos[2] = MSG_ReadCoord ();
+		radius = MSG_ReadShort ();
+		if (cl.protocol > PROTOCOL_CHERRY_STATIC) {
+			owner = MSG_ReadShort ();
+			foot_offset = MSG_ReadCoord ();
+		}
+		R_ElectricCherry (pos, radius, owner, foot_offset);
+		break;
+	}
 	case TE_RAYSPLASHRED:
 		pos[0] = MSG_ReadCoord ();
 		pos[1] = MSG_ReadCoord ();
