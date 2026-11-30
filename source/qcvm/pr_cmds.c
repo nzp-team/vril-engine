@@ -1426,21 +1426,6 @@ void PF_gettime (void)
 static char pr_sprintf_buffers[PR_SPRINTF_BUFFERS][PR_MAX_TEMPSTRING];
 static unsigned int pr_sprintf_buffer_index;
 
-static void PF_sprintf_append(char **out, size_t *remaining, const char *text)
-{
-	size_t length;
-
-	if (*remaining <= 1)
-		return;
-	length = strlen(text);
-	if (length >= *remaining)
-		length = *remaining - 1;
-	memcpy(*out, text, length);
-	*out += length;
-	*remaining -= length;
-	**out = 0;
-}
-
 /*
  * DP_QC_SPRINTF.  QC arguments occupy three globals apiece regardless of
  * their type.  This covers the scalar/string conversions used by NZ:P QC,
@@ -1458,7 +1443,8 @@ void PF_sprintf (void)
 	while (*format && remaining > 1)
 	{
 		char conversion[32];
-		char rendered[512];
+		size_t field_size;
+		int written;
 		char *spec;
 		char code;
 		qboolean integer_argument = false;
@@ -1502,18 +1488,19 @@ void PF_sprintf (void)
 		if (!code || argument >= pr_argc)
 			break;
 
+		field_size = min(remaining, 512);
 		if (code == 's' || code == 'S')
 		{
 			*spec++ = 's';
 			*spec = 0;
-			snprintf(rendered, sizeof(rendered), conversion,
+			written = snprintf(out, field_size, conversion,
 				G_STRING(OFS_PARM0 + argument * 3));
 		}
 		else if (code == 'd' || code == 'c' || code == 'x' || code == 'X')
 		{
 			*spec++ = code;
 			*spec = 0;
-			snprintf(rendered, sizeof(rendered), conversion,
+			written = snprintf(out, field_size, conversion,
 				integer_argument ? G_INT(OFS_PARM0 + argument * 3) :
 				(int)G_FLOAT(OFS_PARM0 + argument * 3));
 		}
@@ -1521,13 +1508,16 @@ void PF_sprintf (void)
 		{
 			*spec++ = code;
 			*spec = 0;
-			snprintf(rendered, sizeof(rendered), conversion,
+			written = snprintf(out, field_size, conversion,
 				(double)G_FLOAT(OFS_PARM0 + argument * 3));
 		}
 		else
-			snprintf(rendered, sizeof(rendered), "%%%c", code);
+			written = snprintf(out, field_size, "%%%c", code);
 
-		PF_sprintf_append(&out, &remaining, rendered);
+		size_t length = written < 0 ? 0 : strlen(out);
+		out += length;
+		remaining -= length;
+		*out = 0;
 		argument++;
 	}
 	G_INT(OFS_RETURN) = PR_SetString(result);
