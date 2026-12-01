@@ -54,6 +54,30 @@ all: $(TARGET)
 $(OBJECTS): source/nzportable_def.h source/vid.h
 $(filter $(BUILD)/menu/%,$(OBJECTS)): source/menu/menu_defs.h
 
+ICON_PNG ?= source/platform/sdl/art/nzportable.png
+ICON_SIZE ?= 128
+ICON_H := $(BUILD)/nzportable_icon.h
+
+$(ICON_H): $(ICON_PNG)
+	@mkdir -p $(@D)
+	ffmpeg -v error -y -i $< -vf scale=$(ICON_SIZE):$(ICON_SIZE) -f rawvideo -pix_fmt rgba $(BUILD)/nzportable_icon.rgba
+	cd $(BUILD) && xxd -i nzportable_icon.rgba | sed 's/^unsigned /static const unsigned /' > nzportable_icon.h
+$(filter %/gl_vidsdl.o,$(OBJECTS)): $(ICON_H)
+
+ifneq ($(findstring mingw,$(TARGET_TRIPLE)),)
+WINDRES ?= $(CROSS_COMPILE)windres
+$(BUILD)/nzportable.ico: $(ICON_PNG)
+	@mkdir -p $(@D)
+	ffmpeg -v error -y -i $< -filter_complex "[0]format=rgba,split=4[a][b][c][d];[a]scale=16:16[a];[b]scale=32:32[b];[c]scale=48:48[c];[d]scale=256:256[d]" \
+		-map "[a]" -map "[b]" -map "[c]" -map "[d]" -c:v png $@
+$(BUILD)/nzportable.rc:
+	@mkdir -p $(@D)
+	echo '1 ICON "nzportable.ico"' > $@
+$(BUILD)/nzportable_res.o: $(BUILD)/nzportable.rc $(BUILD)/nzportable.ico
+	cd $(BUILD) && $(WINDRES) nzportable.rc -O coff -o nzportable_res.o
+OBJECTS += $(BUILD)/nzportable_res.o
+endif
+
 $(BUILD)/_build_info.h:
 	@mkdir -p $(@D)
 	@{ echo '#define GIT_HASH "$(shell git rev-parse --short HEAD)$(shell git diff --quiet || echo -dirty)"'; \
