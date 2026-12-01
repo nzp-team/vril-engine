@@ -1,5 +1,6 @@
 #include "../../../nzportable_def.h"
 #include "../sdl_local.h"
+#include "nzportable_icon.h"
 
 SDL_Window *sdl_window;
 SDL_GLContext sdl_gl_context;
@@ -144,14 +145,16 @@ void VID_Init(unsigned char *palette)
 		sdl_window_width, sdl_window_height, SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI |
 		(vid_fullscreen.value ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0));
 	if (!sdl_window) Sys_Error("SDL_CreateWindow: %s", SDL_GetError());
-	SDL_Surface *icon = SDL_LoadBMP("nzp/icons/nzportable.bmp");
-	if (icon)
 	{
-		SDL_SetWindowIcon(sdl_window, icon);
-		SDL_FreeSurface(icon);
-	} 
-	else
-		Con_Printf("Could not load window icon: %s", SDL_GetError());
+		SDL_Surface *icon = SDL_CreateRGBSurfaceWithFormatFrom((void *)nzportable_icon_rgba, 128, 128, 32, 128 * 4, SDL_PIXELFORMAT_RGBA32);
+		if (icon)
+		{
+			SDL_SetWindowIcon(sdl_window, icon);
+			SDL_FreeSurface(icon);
+		} 
+		else
+			Con_Printf("Could not set window icon: %s", SDL_GetError());
+	}
 	sdl_gl_context = SDL_GL_CreateContext(sdl_window);
 	if (!sdl_gl_context) Sys_Error("SDL_GL_CreateContext: %s", SDL_GetError());
 	sdl_fullscreen = !!vid_fullscreen.value;
