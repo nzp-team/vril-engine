@@ -46,17 +46,17 @@ the following needs implemented & tested on (if similar/exact implementation is 
     - [ ] beta nzp waypoints
     - [ ] map finder
     - [ ] game version
-- [ ] psp
-    - [ ] asset cache
-    - [ ] locker
-    - [ ] bank
-    - [ ] console debug
-    - [ ] settings
-    - [ ] music in-game
-    - [ ] loading music
-    - [ ] beta nzp waypoints
-    - [ ] map finder
-    - [ ] game version
+- [x] psp
+    - [x] asset cache
+    - [x] locker
+    - [x] bank
+    - [x] console debug
+    - [x] settings
+    - [x] music in-game
+    - [x] loading music
+    - [x] beta nzp waypoints
+    - [x] map finder
+    - [x] game version
 - [ ] ps4
     - [ ] asset cache
     - [ ] locker
