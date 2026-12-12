@@ -22,6 +22,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA 02111-1307, USA.
 #include "../../../render/r_pixels.h"
 #include "../../../render/r_texture.h"
 #include "../sdl_local.h"
+#include "gl_api.h"
 #include "gl_shaders.h"
 #include <stddef.h>
 
