@@ -24,17 +24,17 @@ the following needs implemented & tested on (if similar/exact implementation is 
     - [ ] beta nzp waypoints
     - [ ] map finder
     - [ ] game version
-- [ ] ps3
-    - [ ] asset cache
-    - [ ] locker
-    - [ ] bank
-    - [ ] console debug
-    - [ ] settings
-    - [ ] music in-game
-    - [ ] loading music
-    - [ ] beta nzp waypoints
-    - [ ] map finder
-    - [ ] game version
+- [x] ps3
+    - [x] asset cache
+    - [x] locker
+    - [x] bank
+    - [x] console debug
+    - [x] settings
+    - [x] music in-game
+    - [x] loading music
+    - [x] beta nzp waypoints
+    - [x] map finder
+    - [x] game version
 - [ ] ti nspire (may need help)
     - [ ] asset cache
     - [ ] locker
