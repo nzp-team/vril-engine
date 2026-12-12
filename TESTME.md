@@ -35,7 +35,7 @@ the following needs implemented & tested on (if similar/exact implementation is 
     - [x] beta nzp waypoints
     - [x] map finder
     - [x] game version
-- [ ] ti nspire (may need help)
+- [ ] ti nspire (need help, cant launch firebird on linux)
     - [ ] asset cache
     - [ ] locker
     - [ ] bank
