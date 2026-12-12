@@ -235,7 +235,7 @@ void CL_Record_f (void)
 		track = -1;	
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wformat-truncation"
-	snprintf (name, MAX_OSPATH, "%s/%s", com_gamedir, Cmd_Argv(1));
+	snprintf (name, MAX_OSPATH, "%s/%s", FS_GetPath(FS_PATH_WRITABLE), Cmd_Argv(1));
 #pragma GCC diagnostic pop
 	
 //

@@ -471,7 +471,7 @@ void Host_Savegame_f (void)
 		}
 	}
 
-	snprintf (name, MAX_OSPATH + 1, "%s/%s", com_gamedir, Cmd_Argv(1));
+	snprintf (name, MAX_OSPATH + 1, "%s/%s", FS_GetPath(FS_PATH_WRITABLE), Cmd_Argv(1));
 	COM_DefaultExtension (name, ".sav");
 
 	Con_Printf ("Saving game to %s...\n", name);
@@ -545,7 +545,7 @@ void Host_Loadgame_f (void)
 
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wformat-truncation"
-	snprintf(name, MAX_OSPATH, "%s/%s", com_gamedir, Cmd_Argv(1));
+	snprintf(name, MAX_OSPATH, "%s/%s", FS_GetPath(FS_PATH_WRITABLE), Cmd_Argv(1));
 #pragma GCC diagnostic pop
 	COM_DefaultExtension (name, ".sav");
 

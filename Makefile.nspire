@@ -130,7 +130,8 @@ COMMON_OBJS = 	source/platform/nspire/cd_nspire.c \
 		source/view.c \
 		source/wad.c \
 		source/world.c \
-		source/zone.c
+		source/zone.c \
+		source/platform/nspire/filesystem_nspire.c
 
 OBJS = $(patsubst %.c, %.o, $(COMMON_OBJS))
 

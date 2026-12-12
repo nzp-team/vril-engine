@@ -3463,7 +3463,7 @@ void PF_fopen (void)
 	switch (fmode)
 	{
 		case 0: // read
-			Sys_FileOpenRead (va("%s/%s",com_gamedir, p), &h);
+			Sys_FileOpenRead (va("%s/%s",FS_GetPath(FS_PATH_WRITABLE), p), &h);
 			// protection against crash on Wii
 			if(h <= 0) {
 				G_FLOAT(OFS_RETURN) = -1;
@@ -3473,10 +3473,10 @@ void PF_fopen (void)
 			return;
 		case 1: // append -- this is nasty
 			// copy whole file into the zone
-			fsize = Sys_FileOpenRead(va("%s/%s",com_gamedir, p), &h);
+			fsize = Sys_FileOpenRead(va("%s/%s",FS_GetPath(FS_PATH_READ), p), &h);
 			if (h == -1)
 			{
-				h = Sys_FileOpenWrite(va("%s/%s",com_gamedir, p));
+				h = Sys_FileOpenWrite(va("%s/%s",FS_GetPath(FS_PATH_WRITABLE), p));
 				G_FLOAT(OFS_RETURN) = (float) h;
 				return;
 			}
@@ -3484,13 +3484,13 @@ void PF_fopen (void)
 			Sys_FileRead(h, ftemp, fsize);
 			Sys_FileClose(h);
 			// spit it back out
-			h = Sys_FileOpenWrite(va("%s/%s",com_gamedir, p));
+			h = Sys_FileOpenWrite(va("%s/%s",FS_GetPath(FS_PATH_WRITABLE), p));
 			Sys_FileWrite(h, ftemp, fsize);
 			Z_Free(ftemp); // free it from memory
 			G_FLOAT(OFS_RETURN) = (float) h;  // return still open handle
 			return;
 		default: // write
-			h = Sys_FileOpenWrite (va("%s/%s", com_gamedir, p));
+			h = Sys_FileOpenWrite (va("%s/%s", FS_GetPath(FS_PATH_WRITABLE), p));
 			G_FLOAT(OFS_RETURN) = (float) h;
 			return;
 	}

@@ -109,7 +109,7 @@ void Menu_SetVersionString (void)
 #ifndef PLATFORM_GAMEFILES_IN_PAK
 	// Snag the game version
 	long length;
-	FILE* f = fopen(va("%s/version.txt", com_gamedir), "rb");
+	FILE* f = fopen(va("%s/version.txt", FS_GetPath(FS_PATH_READ)), "rb");
 	game_build_date = "version.txt not found.";
 
 	if (f) {

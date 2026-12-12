@@ -246,9 +246,9 @@ void Con_Init (void)
 
 	if (con_debuglog)
 	{
-		if (strlen (com_gamedir) < (MAXGAMEDIRLEN - strlen (t2)))
+		if (strlen (FS_GetPath(FS_PATH_WRITABLE)) < (MAXGAMEDIRLEN - strlen (t2)))
 		{
-			sprintf (debuglogfile, "%s%s", com_gamedir, t2);
+			sprintf (debuglogfile, "%s%s", FS_GetPath(FS_PATH_WRITABLE), t2);
 			remove (debuglogfile);
 		}
 	}

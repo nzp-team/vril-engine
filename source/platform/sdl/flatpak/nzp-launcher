@@ -1,0 +1,5 @@
+#!/bin/sh
+cd /app/bin || exit 1
+exec /app/bin/nzportable64 "$@"
+EOF
+chmod +x /app/bin/nzportable-launcher

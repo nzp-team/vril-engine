@@ -218,7 +218,7 @@ Test_Pathfind_Finish(void)
 qboolean
 Test_Pathfind_Begin(void)
 {
-    char path[sizeof(com_gamedir) + sizeof("/" FILE_SPECIAL_PREFIX "pathfind-report.json" FILE_SPECIAL_SUFFIX)];
+    char path[sizeof(FS_GetPath(FS_PATH_WRITABLE)) + sizeof("/" FILE_SPECIAL_PREFIX "pathfind-report.json" FILE_SPECIAL_SUFFIX)];
     cJSON * map;
     char * text;
     int i, slot, axis;
@@ -236,7 +236,7 @@ Test_Pathfind_Begin(void)
         return false;
     }
 
-    snprintf(path, sizeof(path), "%s/" FILE_SPECIAL_PREFIX "pathfind-report.json" FILE_SPECIAL_SUFFIX, com_gamedir);
+    snprintf(path, sizeof(path), "%s/" FILE_SPECIAL_PREFIX "pathfind-report.json" FILE_SPECIAL_SUFFIX, FS_GetPath(FS_PATH_WRITABLE));
     report = fopen(path, "w");
 
     if (!report) {

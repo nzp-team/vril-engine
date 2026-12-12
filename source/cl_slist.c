@@ -66,7 +66,7 @@ void SList_Shutdown (void)
 		return;
 
 	//if (!(f = fopen("servers.lst", "wt")))
-    if (!(f = fopen(va("%s/servers.lst", com_gamedir), "wt")))
+    if (!(f = fopen(va("%s/servers.lst", FS_GetPath(FS_PATH_WRITABLE)), "wt")))
 	{
 		Con_DPrintf ("Couldn't open servers.lst\n");
 		return;
@@ -151,7 +151,7 @@ void SList_Load (void)
 	char	line[128], *desc, *addr;
 	FILE	*f;
 
-	if (!(f = fopen (va("%s/servers.lst", com_gamedir), "rt")))
+	if (!(f = fopen (va("%s/servers.lst", FS_GetPath(FS_PATH_WRITABLE)), "rt")))
 	//if (!(f = fopen("servers.lst", "rt")))
 		return;
 

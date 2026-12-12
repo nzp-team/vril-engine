@@ -1787,7 +1787,7 @@ void Load_Waypoint () {
 
 	if (h == -1) {
 		if (sys_testmode.value <= 0)
-			Con_DPrintf("No waypoint file (%s/maps/%s.way) found, trying beta format..\n", com_gamedir, sv.name);
+			Con_DPrintf("No waypoint file (%s/maps/%s.way) found, trying beta format..\n", FS_GetPath(FS_PATH_READ), sv.name);
 		Load_Waypoint_NZPBETA();
 		cleanup_waypoints();
 		return;

@@ -42,7 +42,7 @@ void Music_PlayFromString(char* track_name, qboolean looping)
 	Music_Stop();
 
 	char path[512];
-	snprintf(path, 512, "%s/tracks/%s.mp3", com_gamedir, track_name);
+	snprintf(path, 512, "%s/tracks/%s.mp3", FS_GetPath(FS_PATH_READ), track_name);
 
 	music_loop = looping;
 	int ret = music_start_play(path, 0);
@@ -65,7 +65,7 @@ void Music_PlayLoadingTrack(const char *map_name)
 	char track[MAX_QPATH];
 
 	snprintf(track, sizeof(track), "load/%s", map_name);
-	snprintf(path, sizeof(path), "%s/tracks/%s.mp3", com_gamedir, track);
+	snprintf(path, sizeof(path), "%s/tracks/%s.mp3", FS_GetPath(FS_PATH_READ), track);
 	if (Sys_FileTime(path) == -1)
 		Music_PlayFromString("xmas/obtain", false);
 	else

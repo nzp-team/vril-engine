@@ -123,6 +123,7 @@ COMMON_OBJS = \
 	source/render/r_sky.o \
 	source/render/r_world.o \
 	source/images.o \
+	source/platform/psp/filesystem_psp.o
 
 HARDWARE_VIDEO_ONLY_OBJS = \
 	source/platform/psp/clipping.o \

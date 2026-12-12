@@ -497,7 +497,7 @@ SCR_ScreenShot_f(void)
     for (i = 0 ; i <= 99 ; i++) {
         pcxname[5] = i / 10 + '0';
         pcxname[6] = i % 10 + '0';
-        snprintf(checkname, MAX_OSPATH * 2, "%s/%s", com_gamedir, pcxname);
+        snprintf(checkname, MAX_OSPATH * 2, "%s/%s", FS_GetPath(FS_PATH_WRITABLE), pcxname);
         if (Sys_FileTime(checkname) == -1)
             break;  // file doesn't exist
     }
