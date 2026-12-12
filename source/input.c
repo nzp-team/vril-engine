@@ -6,6 +6,16 @@ This program is free software; you can redistribute it and/or
 modify it under the terms of the GNU General Public License
 as published by the Free Software Foundation; either version 2
 of the License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+
+See the GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program; if not, write to the Free Software
+Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA 02111-1307, USA.
 */
 // input.c -- platform-independent input handling
 
@@ -15,6 +25,9 @@ extern qboolean croshhairmoving;
 extern float crosshair_opacity;
 extern cvar_t in_anub_mode;
 static in_device_t in_active_device = IN_DEVICE_KEYBOARD_MOUSE;
+
+cvar_t in_auto_semiauto = {"in_auto_semiauto", "-1", true};
+cvar_t in_toggle_ads = {"in_toggle_ads", "-1", true};
 
 #ifdef PLATFORM_SUPPORTS_GYRO
 cvar_t in_gyro_mode = {"in_gyro_mode", "0", true};
@@ -47,8 +60,19 @@ static float IN_Clamp(float value, float minimum, float maximum)
 	return value;
 }
 
-void IN_SetActiveDevice(in_device_t device) { in_active_device = device; }
-in_device_t IN_GetActiveDevice(void) { return in_active_device; }
+void IN_SetActiveDevice(in_device_t device)
+{
+#ifdef PLATFORM_SUPPORTS_TOUCH
+	if (device != in_active_device)
+		Touch_Clear();
+#endif
+	in_active_device = device;
+}
+
+in_device_t IN_GetActiveDevice(void)
+{
+	return in_active_device;
+}
 
 qboolean IN_LookInverted(void)
 {
@@ -57,12 +81,25 @@ qboolean IN_LookInverted(void)
 	return m_pitch.value >= 1 || m_pitch.value < 0;
 }
 
+qboolean IN_AutoSemiEnabled(void)
+{
+	return in_auto_semiauto.value < 0 ? in_active_device == IN_DEVICE_TOUCH : in_auto_semiauto.value != 0;
+}
+
+qboolean IN_ToggleADSEnabled(void)
+{
+	return in_toggle_ads.value < 0 ? in_active_device == IN_DEVICE_TOUCH : in_toggle_ads.value != 0;
+}
+
 qboolean IN_KeyMatchesDevice(int key, in_device_t device)
 {
 	qboolean gamepad_key =
 		(key >= K_BOTTOMFACE && key <= K_RTHUMB) ||
 		(key >= K_DPAD_UP && key <= K_DPAD_RIGHT) ||
 		(key >= K_JOY1 && key <= K_JOY4);
+	if (device == IN_DEVICE_TOUCH)
+		return false;
+
 	return device == IN_DEVICE_GAMEPAD ? gamepad_key : !gamepad_key;
 }
 
@@ -73,6 +110,8 @@ qboolean IN_KeyMatchesActiveDevice(int key)
 
 void IN_Init(void)
 {
+	Cvar_RegisterVariable(&in_auto_semiauto);
+	Cvar_RegisterVariable(&in_toggle_ads);
 #ifdef PLATFORM_SUPPORTS_GYRO
 	Cvar_RegisterVariable(&in_gyro_mode);
 	Cvar_RegisterVariable(&in_gyro_sensitivity_x);
@@ -174,6 +213,9 @@ void IN_Commands(void)
 void IN_ClearPendingInput(void)
 {
 	Key_ClearStates();
+#ifdef PLATFORM_SUPPORTS_TOUCH
+	Touch_Clear();
+#endif
 	if (IN_PlatformHasMouse()) IN_PlatformClearPendingInput();
 }
 
@@ -203,6 +245,13 @@ void IN_Move(usercmd_t *cmd)
 	if (key_dest != key_game || cl.paused)
 		return;
 
+#ifdef PLATFORM_SUPPORTS_TOUCH
+	if (IN_GetActiveDevice() == IN_DEVICE_TOUCH) {
+		Touch_Move(cmd);
+		return;
+	}
+#endif
+
 	left.x = left.y = right.x = right.y = 0.0f;
 	if (IN_PlatformHasGamepad()) {
 		IN_GetAnalogStick(IN_STICK_LEFT, &left);
@@ -226,7 +275,6 @@ void IN_Move(usercmd_t *cmd)
 					gyro_scale = 0.25f;
 			}
 
-			V_StopPitchDrift();
 			cl.viewangles[YAW] += gyro_y * radians_to_degrees * in_gyro_sensitivity_x.value * gyro_scale * (float)host_frametime;
 			cl.viewangles[PITCH] -= gyro_x * radians_to_degrees * in_gyro_sensitivity_y.value * (IN_LookInverted() ? -1.0f : 1.0f) * gyro_scale * (float)host_frametime;
 			cl.viewangles[PITCH] = IN_Clamp(cl.viewangles[PITCH], -70.0f, 80.0f);
@@ -258,7 +306,6 @@ void IN_Move(usercmd_t *cmd)
 
 	look_x = IN_ShapeAxis(look_stick.x, speed, tolerance, acceleration);
 	look_y = IN_ShapeAxis(look_stick.y, speed, tolerance, acceleration);
-	V_StopPitchDrift();
 	cl.viewangles[YAW] -= 30.0f * look_x * (float)host_frametime;
 	cl.viewangles[PITCH] += 30.0f * (IN_LookInverted() ? 1.0f : -1.0f)
 		* look_y * (float)host_frametime;

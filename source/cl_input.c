@@ -107,7 +107,7 @@ int CL_EquipmentCount(int slot)
 	return ((cl.stats[STAT_EQUIPMENT_FIRST + slot] >> 8) & 255) - 1;
 }
 
-static void CL_EquipmentToggle(void)
+void CL_EquipmentToggle(void)
 {
 	if (cl.equipment_open) {
 		cl.equipment_open = false;
@@ -124,6 +124,15 @@ qboolean CL_EquipmentCanSelect(int slot)
 {
 	return CL_EquipmentOwned(slot) &&
 		(CL_EquipmentCount(slot) > 0 || (cl.stats[STAT_EQUIPMENT] & EQUIPMENT_UNDERBARREL_ACTIVE));
+}
+
+void CL_EquipmentSelect(int slot)
+{
+	if (!cl.equipment_open || !CL_EquipmentAvailable() || !CL_EquipmentCanSelect(slot))
+		return;
+	in_impulse = EQUIPMENT_SELECT_IMPULSE + slot;
+	cl.equipment_open = false;
+	cl.equipment_name_until = Sys_FloatTime() + 2;
 }
 
 static int CL_EquipmentGridMove(int slot, int dx, int dy)
@@ -183,12 +192,7 @@ qboolean CL_EquipmentKey(int key, qboolean down)
 		!strcmp(binding, "equipment")) {
 		cl.equipment_open = false;
 	} else if (!strcmp(binding, "+attack") || key == K_ENTER) {
-		int slot = cl.equipment_highlight;
-		if (CL_EquipmentCanSelect(slot)) {
-			in_impulse = EQUIPMENT_SELECT_IMPULSE + slot;
-			cl.equipment_open = false;
-			cl.equipment_name_until = Sys_FloatTime() + 2;
-		}
+		CL_EquipmentSelect(cl.equipment_highlight);
 	} else if (strcmp(binding, "+grenade") && strcmp(binding, "+tactical") && strcmp(binding, "+reload") &&
 		strcmp(binding, "+switch") && strcmp(binding, "+knife")) {
 		return false; // Includes PSP face-button movement and analog movement elsewhere.
@@ -283,12 +287,6 @@ void IN_KLookUp (void) {KeyUp(&in_klook);}
 void IN_VLockDown (void) {KeyDown(&in_vlock);}
 void IN_VLockUp (void) {KeyUp(&in_vlock);}
 #endif
-/*void IN_MLookDown (void) {KeyDown(&in_mlook);}
-void IN_MLookUp (void){
-KeyUp(&in_mlook);
-if ( !(in_mlook.state&1) &&  lookspring.value)
-	V_StartPitchDrift();
-} Heffo - mlook cvar*/
 void IN_UpDown(void) {KeyDown(&in_up);}
 void IN_UpUp(void) {KeyUp(&in_up);}
 void IN_DownDown(void) {KeyDown(&in_down);}
@@ -421,8 +419,6 @@ float CL_KeyState (kbutton_t *key)
 }
 
 
-
-
 //==========================================================================
 
 cvar_t	cl_upspeed = {"cl_upspeed","200"};
@@ -499,7 +495,6 @@ void CL_AdjustAngles (void)
 	}
 	if (in_klook.state & 1)
 	{
-		V_StopPitchDrift ();
 		cl.viewangles[PITCH] -= speed*cl_pitchspeed.value * CL_KeyState (&in_forward);
 		cl.viewangles[PITCH] += speed*cl_pitchspeed.value * CL_KeyState (&in_back);
 	}
@@ -509,9 +504,6 @@ void CL_AdjustAngles (void)
 
 	cl.viewangles[PITCH] -= speed*cl_pitchspeed.value * up;
 	cl.viewangles[PITCH] += speed*cl_pitchspeed.value * down;
-
-	if (up || down)
-		V_StopPitchDrift ();
 
 	if (cl.viewangles[PITCH] > 80)
 		cl.viewangles[PITCH] = 80;
@@ -880,6 +872,14 @@ void CL_SendMove (usercmd_t *cmd)
 		bits |= 1024;
 
 	bits = CL_EquipmentFilterButtons(bits);
+	if (IN_AutoSemiEnabled())
+		bits |= MOVE_OPTION_AUTO_SEMI;
+	if (IN_ToggleADSEnabled())
+		bits |= MOVE_OPTION_TOGGLE_ADS;
+#ifdef PLATFORM_SUPPORTS_TOUCH
+	if (Touch_ADSFireInput() && (bits & MOVE_BUTTON_AIM))
+		bits |= MOVE_BUTTON_AIM_HOLD;
+#endif
 
     MSG_WriteLong (&buf, bits);
 

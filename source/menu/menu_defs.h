@@ -282,6 +282,7 @@ void Menu_ExitMap (void);
 void Menu_DrawCustomBackground (qboolean draw_images);
 void Menu_DrawTitle (char *title_name, int color);
 void Menu_DrawButton (int order, int button_index, char* button_name, char* button_summary, void *on_activate);
+void Menu_DrawDisabledButton(int order, int button_index, char *button_name);
 void Menu_DrawGreyButton (int order, char* button_name);
 void Menu_DrawMapButton (int order, int button_index, int index, int map_category, void *on_activate);
 void Menu_DrawBioButton (int order, int button_index, char* name, char* map, int portrait, vec2_t portrait_coords, void *on_activate);

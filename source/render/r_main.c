@@ -975,8 +975,6 @@ void R_DrawTransparentAliasModel(entity_t *entity)
 }
 
 
-
-
 void R_DrawEntitiesOnList(void)
 {
     render_entity_batch_t batches[MAX_VISEDICTS];
@@ -1087,10 +1085,10 @@ void R_SetupGL(void)
 {
     int x, x2, y, y2, width, height, contents;
     float fovy = r_refdef.fov_y;
-    x = r_refdef.vrect.x * glwidth / vid.width;
-    x2 = (r_refdef.vrect.x + r_refdef.vrect.width) * glwidth / vid.width;
-    y = (vid.height - r_refdef.vrect.y) * glheight / vid.height;
-    y2 = (vid.height - r_refdef.vrect.y - r_refdef.vrect.height) * glheight / vid.height;
+    x = r_refdef.vrect.x * glwidth / (int)vid.width;
+    x2 = (r_refdef.vrect.x + r_refdef.vrect.width) * glwidth / (int)vid.width;
+    y = ((int)vid.height - r_refdef.vrect.y) * glheight / (int)vid.height;
+    y2 = ((int)vid.height - r_refdef.vrect.y - r_refdef.vrect.height) * glheight / (int)vid.height;
     if (x > 0) x--;
     if (x2 < glwidth) x2++;
     if (y2 < 0) y2--;

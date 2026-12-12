@@ -1,5 +1,33 @@
+/*
+Copyright (C) 2026 NZ:P Team
+
+This program is free software; you can redistribute it and/or
+modify it under the terms of the GNU General Public License
+as published by the Free Software Foundation; either version 2
+of the License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+
+See the GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program; if not, write to the Free Software
+Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA 02111-1307, USA.
+*/
 #include "../../nzportable_def.h"
 #include "sdl_local.h"
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+EM_JS(int, Web_StartedWithTouch, (), { return !!Module.touchInput; });
+EM_JS(void, Web_SetRelativeMouseMode, (int relative), {
+    Module.pointerLockWanted = !!relative;
+    if (!relative && document.pointerLockElement === Module.canvas)
+        document.exitPointerLock();
+});
+
+#endif
 
 extern int mouse_dx;
 extern int mouse_dy;
@@ -9,10 +37,19 @@ qboolean IN_PlatformHasGamepad(void) { return true; }
 
 void IN_SetMouseToRelative(bool relative)
 {
+#ifdef __EMSCRIPTEN__
+	static int previous_relative = -1;
+
+	if (previous_relative != relative) {
+		Web_SetRelativeMouseMode(relative);
+		previous_relative = relative;
+	}
+#else
 	if (relative)
 		SDL_SetRelativeMouseMode(SDL_TRUE);
 	else
 		SDL_SetRelativeMouseMode(SDL_FALSE);
+#endif
 }
 
 void IN_PlatformClearPendingInput(void)
@@ -25,7 +62,6 @@ void IN_PlatformMouseMove(usercmd_t *cmd)
 {
 	(void)cmd;
 
-	V_StopPitchDrift();
 	if (mouse_dx || mouse_dy) {
 		float pitch_direction = IN_LookInverted() ? -1.0f : 1.0f;
 		cl.viewangles[YAW] -= mouse_dx * sensitivity.value * 0.022f;
@@ -88,6 +124,10 @@ static void IN_SDLOpenController(int device_index)
 void IN_PlatformInit(void)
 {
 	int i;
+#ifdef __EMSCRIPTEN__
+	if (Web_StartedWithTouch())
+		IN_SetActiveDevice(IN_DEVICE_TOUCH);
+#endif
 	Cvar_SetValue("in_anub_mode", 1);
 	for (i = 0; i < SDL_NumJoysticks(); ++i)
 		IN_SDLOpenController(i);

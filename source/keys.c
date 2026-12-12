@@ -59,7 +59,6 @@ static int pressure_event = -1;
 static int (*platform_string_to_keynum)(const char *name);
 static const char *(*platform_keynum_to_string)(int keynum);
 
-#define HOLD_BIND_TIME 0.2
 
 extern float scr_usetime_off;
 

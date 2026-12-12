@@ -214,6 +214,13 @@ void Menu_DrawFill (int x, int y, int width, int height, int r, int g, int b, in
 	int width_value = UI_W(width);
 	int height_value = UI_H(height);
 
+	if (width == (int)vid.width && x == 0)
+		x_value = 0;
+	else if (current_frame.point_x == UI_ANCHOR_LEFT && x == 0) {
+		width_value += UI_Offset();
+		x_value = 0;
+	}
+
 	Draw_FillByColor (x_value, y_value, width_value, height_value, r, g, b, a);
 }
 
@@ -240,6 +247,8 @@ void Menu_DrawString (int x, int y, char* string, int r, int g, int b, int a, fl
 void Menu_DrawStringCentered (int x, int y, char* text, int r, int g, int b, int a)
 {
 	UI_Align (&x, &y);
+	if (current_frame.point_x == UI_ANCHOR_LEFT)
+		x += UI_Offset();
 
 	x = x - (getTextWidth(text, vid.scale)/2);
 
@@ -267,6 +276,8 @@ void Menu_DrawPic (int x, int y, int index, int width, int height)
 void Menu_DrawPicStretch (int x, int y, int index, int width, int height)
 {
 	UI_Align (&x, &y);
+	if (current_frame.point_x == UI_ANCHOR_LEFT)
+		x += UI_Offset();
 
 	Draw_StretchPic(x, y, index, width, height);
 }
@@ -274,6 +285,8 @@ void Menu_DrawPicStretch (int x, int y, int index, int width, int height)
 void Menu_DrawSubPic (int x, int y, int pic, float s, float t, float s_coord_size, float t_coord_size, float scale, float r, float g , float b, float a)
 {
 	UI_Align (&x, &y);
+	if (current_frame.point_x == UI_ANCHOR_LEFT)
+		x += UI_Offset();
 
 	if (pic >= 0) {
 		Draw_SubPic(x, y, pic, s, t, s_coord_size, t_coord_size, scale, r, g, b, a);
@@ -347,7 +360,7 @@ Menu_DrawTitle
 */
 void Menu_DrawTitle (char *title_name, int color)
 {
-	int x_pos = vid.width/64;
+	int x_pos = UI_Offset() + UI_Width()/64;
 	int y_pos = 5 * vid.scale;
 
 	switch (color) {
@@ -433,7 +446,7 @@ void Menu_DrawMapPanel (void)
 
 	UI_SetAlignment (UI_ANCHOR_LEFT, UI_ANCHOR_TOP);
 	// Big box
-	Menu_DrawFill(x_pos, y_pos, (vid.width - (x_pos*vid.scale))/vid.scale, (vid.height - (y_pos*(vid.scale*2)))/vid.scale, 0, 0, 0, 118);
+	Draw_FillByColor(UI_X(x_pos), UI_Y(y_pos), vid.width - UI_X(x_pos), vid.height - UI_Y(y_pos) * 2, 0, 0, 0, 118);
 	// Yellow bar
 	Menu_DrawFill(x_pos, y_pos, 2, (vid.height - (y_pos*(vid.scale*2)))/vid.scale, 255, 255, 0, 200);
 }
@@ -540,12 +553,7 @@ void Menu_DrawCustomBackground (qboolean draw_images)
 	Menu_DrawFill(0, big_bar_height + small_bar_height, vid.width, small_bar_height, 130, 130, 130, 255);
 }
 
-/*
-======================
-Menu_DrawButton
-======================
-*/
-void Menu_DrawButton (int order, int button_index, char* button_name, char* button_summary, void *on_activate)
+static void Menu_DrawButtonState (int order, int button_index, char* button_name, char* button_summary, void *on_activate, qboolean disabled)
 {
 	if ((unsigned)button_index >= MAX_MENU_BUTTONS)
 		Sys_Error("Menu_DrawButton: invalid button index %d", button_index);
@@ -567,13 +575,19 @@ void Menu_DrawButton (int order, int button_index, char* button_name, char* butt
 	if (!current_menu.button[button_index].enabled) {
 		Menu_BuildMenuButtons (button_index, button_name, on_activate);
 	}
+	current_menu.button[button_index].on_activate = disabled ? NULL : on_activate;
 	current_menu.button[button_index].x = 0;
-	current_menu.button[button_index].width = UI_W(141);
+	current_menu.button[button_index].width = UI_Offset() + UI_W(141);
 	current_menu.button[button_index].height = UI_H(_CHAR_HEIGHT + 8);
 	if (order < 0)
 		current_menu.button[button_index].y = vid.height - UI_Y(y_pos + 4);
 	else
 		current_menu.button[button_index].y = UI_Y(y_pos - 4);
+
+	if (disabled) {
+		Menu_DrawGreyButton(order, button_name);
+		return;
+	}
 
 	// Active menu buttons
 	// Hovering over button
@@ -598,6 +612,21 @@ void Menu_DrawButton (int order, int button_index, char* button_name, char* butt
 		}
 		Menu_DrawString (x_pos, y_pos, button_name, 255, 255, 255, 255, vid.scale, UI_FLIPTEXTPOS);
 	}
+}
+
+/*
+======================
+Menu_DrawButton
+======================
+*/
+void Menu_DrawButton (int order, int button_index, char* button_name, char* button_summary, void *on_activate)
+{
+	Menu_DrawButtonState(order, button_index, button_name, button_summary, on_activate, false);
+}
+
+void Menu_DrawDisabledButton(int order, int button_index, char *button_name)
+{
+	Menu_DrawButtonState(order, button_index, button_name, "", NULL, true);
 }
 
 /*
@@ -629,9 +658,9 @@ Menu_DrawBioButton
 */
 void Menu_DrawBioButton (int order, int button_index, char* name, char* map, int portrait, vec2_t portrait_coords, void *on_activate)
 {
-	int image_width = (vid.width/3);
+	int image_width = (UI_Width()/3);
 
-	int pic_region_center = (150 + (((vid.width-150)/2)+2));
+	int pic_region_center = (150 + (((UI_Width()-150)/2)+2));
 
 	int x_pos = pic_region_center - ((image_width/vid.scale)/2);
 	int y_pos = 40*vid.scale;
@@ -655,7 +684,7 @@ void Menu_DrawBioButton (int order, int button_index, char* name, char* map, int
 
 		// Draw Map
 		UI_SetAlignment (UI_ANCHOR_LEFT, UI_ANCHOR_BOTTOM);
-		Menu_DrawStringCentered (vid.width/2, 0 + (_CHAR_HEIGHT * 2), map, 255, 255, 0, 255);
+		Menu_DrawStringCentered (UI_Width()/2, 0 + (_CHAR_HEIGHT * 2), map, 255, 255, 0, 255);
 	}
 }
 
@@ -670,10 +699,10 @@ void Menu_DrawMapButton (int order, int button_index, int index, int map_categor
 	char *final_name;
 	int desc_y_factor = 10*vid.scale;
 
-	int image_width = (vid.width/3);
+	int image_width = (UI_Width()/3);
 	int image_height = (vid.height/3);
 
-	int map_region_center = (150 + (((vid.width-150)/2)+2));
+	int map_region_center = (150 + (((UI_Width()-150)/2)+2));
 
 	int x_pos = map_region_center - ((image_width/vid.scale)/2);
 	int y_pos = 40*vid.scale;
@@ -739,7 +768,7 @@ void Menu_DrawMapButton (int order, int button_index, int index, int map_categor
 		// Draw map author
 		UI_SetAlignment (UI_ANCHOR_LEFT, UI_ANCHOR_BOTTOM);
 		if (custom_maps[index].map_author != NULL) {
-			Menu_DrawStringCentered (vid.width/2, 4 + _CHAR_HEIGHT, custom_maps[index].map_author, 255, 255, 0, 255);
+			Menu_DrawStringCentered (UI_Width()/2, 4 + _CHAR_HEIGHT, custom_maps[index].map_author, 255, 255, 0, 255);
 		}
 	}
 }
@@ -855,10 +884,10 @@ void Menu_DrawLobbyInfo (char* bsp_name, char* info_gamemode, char* info_difficu
 	int texnum;
 	int	i;
 
-	int image_width = (vid.width/3);
+	int image_width = (UI_Width()/3);
 	int image_height = (vid.height/3);
 
-	int map_region_center = (150 + (((vid.width-150)/2)+2));
+	int map_region_center = (150 + (((UI_Width()-150)/2)+2));
 	int image_x_pos = map_region_center - ((image_width/vid.scale)/2);
 	int image_y_pos = big_bar_height + small_bar_height + (_CHAR_HEIGHT*2) + (image_height/vid.scale);
 
@@ -1098,7 +1127,7 @@ void Menu_OSK_Draw (void)
 		if (*text) lines++;
 	}
 	height = padding * 3 + _CHAR_HEIGHT * (MAX_Y + 1) + lines * line_height;
-	x_pos = ((int)(vid.width / vid.scale) - width) / 2;
+	x_pos = ((int)(UI_Width() / vid.scale) - width) / 2;
 	y_pos = ((int)(vid.height / vid.scale) - height) / 2;
 	sidebar_x = x_pos + padding * 2 + keyboard_width;
 	input_y = y_pos + padding * 2 + _CHAR_HEIGHT * (MAX_Y + 1);

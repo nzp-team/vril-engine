@@ -22,6 +22,9 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #define VID_CBITS	6
 #define VID_GRADES	(1 << VID_CBITS)
 
+#define VID_RENDER_SCALE_MIN 5
+#define VID_RENDER_SCALE_MAX 200
+
 // Factor by which to set UI scale (vid.height/240)
 #define	STD_UI_HEIGHT 240
 

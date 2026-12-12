@@ -211,6 +211,9 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 // clc_move button bits
 #define MOVE_BUTTON_AIM          256
 #define MOVE_BUTTON_TACTICAL     2048
+#define MOVE_OPTION_AUTO_SEMI    4096
+#define MOVE_OPTION_TOGGLE_ADS   8192
+#define MOVE_BUTTON_AIM_HOLD     16384
 
 #define HITMARK_NORMAL		0
 #define HITMARK_DEATH		1

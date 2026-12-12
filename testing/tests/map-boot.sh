@@ -143,28 +143,28 @@ function run_mapboot_test()
         fi
 
         ffmpeg -nostdin -y -i "${content_path}/${pretty_bsp}.bmp" -i "${captured_image}" -filter_complex \
-        "[0:v][1:v]psnr=stats_file=psnr_stats.log[psnr_out]; \
+        "[0:v][1:v]psnr=stats_file=${WORKING_DIR}/psnr_stats.log[psnr_out]; \
         [0:v][1:v]blend=all_mode='difference'[diff_out]" \
         -map "[psnr_out]" -f null - \
-        -map "[diff_out]" "$(pwd)/difference.png" &> /tmp/ffmpeg_log.txt || ffmpeg_failed="1"
+        -map "[diff_out]" "${WORKING_DIR}/difference.png" &> "${WORKING_DIR}/ffmpeg.log" || ffmpeg_failed="1"
 
         if [[ "${ffmpeg_failed}" -ne "0" ]]; then
             echo "[ERROR]: ffmpeg failed to calculate PSNR of content."
             echo "         logs follow:"
             echo "----------------------------------------------------"
-            cat /tmp/ffmpeg_log.txt
+            cat "${WORKING_DIR}/ffmpeg.log"
             echo "----------------------------------------------------"
             any_map_failed="1"
             failed_maps+=("${pretty_bsp}")
             failure_details+=("- \`${pretty_bsp}\`: FFmpeg could not compare the capture")
             mkdir -p "${WORKING_DIR}/fail/map-boot"
-            cp /tmp/ffmpeg_log.txt "${WORKING_DIR}/fail/map-boot/${pretty_bsp}_ffmpeg.log" || true
+            cp "${WORKING_DIR}/ffmpeg.log" "${WORKING_DIR}/fail/map-boot/${pretty_bsp}_ffmpeg.log" || true
             cp "${content_path}/${pretty_bsp}.bmp" "${WORKING_DIR}/fail/map-boot/${pretty_bsp}_source.bmp" || true
             mv "${captured_image}" "${WORKING_DIR}/fail/map-boot/${pretty_bsp}_new.bmp" || true
             continue
         fi
 
-        local map_psnr=$(grep -o 'average:[^ ]*' /tmp/ffmpeg_log.txt | cut -d: -f2 | head -n1)
+        local map_psnr=$(grep -o 'average:[^ ]*' "${WORKING_DIR}/ffmpeg.log" | cut -d: -f2 | head -n1)
 
         if [[ "$map_psnr" == "inf" ]]; then
             echo "[PASS]: Captures were identical!"
@@ -180,7 +180,7 @@ function run_mapboot_test()
                 mkdir -p "${WORKING_DIR}/fail/map-boot"
                 cp "${content_path}/${pretty_bsp}.bmp" "${WORKING_DIR}/fail/map-boot/${pretty_bsp}_source.bmp" || true
                 mv "${captured_image}" "${WORKING_DIR}/fail/map-boot/${pretty_bsp}_new.bmp" || true
-                mv "$(pwd)/difference.png" "${WORKING_DIR}/fail/map-boot/${pretty_bsp}_diff.png" || true
+                mv "${WORKING_DIR}/difference.png" "${WORKING_DIR}/fail/map-boot/${pretty_bsp}_diff.png" || true
 
                 any_map_failed="1"
                 failed_maps+=("${pretty_bsp}")
@@ -188,7 +188,7 @@ function run_mapboot_test()
             fi
         fi
 
-        rm -rf "$(pwd)/difference.png"
+        rm -rf "${WORKING_DIR}/difference.png"
         rm -rf "${captured_image}"
     done
 

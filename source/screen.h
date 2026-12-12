@@ -23,6 +23,9 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 void SCR_Init (void);
 
+int UI_Width(void);
+int UI_Offset(void);
+
 void SCR_UpdateScreen (void);
 
 
@@ -33,6 +36,12 @@ int GetButtonIcon (char *buttonname);
 qboolean HUD_KeyHasIcon(int key);
 void HUD_DrawKeyIcon(int x, int y, int key, int size, int alpha);
 void HUD_DrawCommandIcon(int x, int y, char *command, int size, int alpha);
+
+qboolean HUD_HasUsePrompt(void);
+int HUD_EquipmentTouchSlot(int x, int y);
+qboolean HUD_EquipmentTouchIcon(int x, int y);
+void HUD_DrawEquipmentBlood(int x, int y, int alpha);
+void HUD_DrawEquipmentItem(int x, int y, int size, int slot, int alpha);
 char *GetGrenadeButtonL();
 char *GetUseButtonL();
 

@@ -519,7 +519,6 @@ void CL_ParseServerInfo (void)
 		HUD_NewMap ();
 	LoadingScreen_MarkPrecacheComplete();
 
-	noclip_anglehack = false;		// noclip is turned off at start
 }
 
 
@@ -752,10 +751,9 @@ void CL_ParseClientdata (int bits)
 	else
 		cl.viewheight = DEFAULT_VIEWHEIGHT;
 
+
 	if (bits & SU_IDEALPITCH)
-		cl.idealpitch = MSG_ReadChar ();
-	else
-		cl.idealpitch = 0;
+		MSG_ReadChar ();
 
 
 	if (bits & SU_PERKS)

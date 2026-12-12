@@ -34,8 +34,12 @@ void IN_ClearPendingInput(void);
 
 typedef enum {
 	IN_DEVICE_KEYBOARD_MOUSE,
-	IN_DEVICE_GAMEPAD
+	IN_DEVICE_GAMEPAD,
+	IN_DEVICE_TOUCH
 } in_device_t;
+
+qboolean IN_AutoSemiEnabled(void);
+qboolean IN_ToggleADSEnabled(void);
 
 void IN_SetActiveDevice(in_device_t device);
 in_device_t IN_GetActiveDevice(void);
@@ -46,6 +50,21 @@ qboolean IN_PlatformHasGamepad(void);
 void IN_SetMouseToRelative(bool relative);
 void IN_PlatformClearPendingInput(void);
 void IN_PlatformMouseMove(usercmd_t *cmd);
+
+#ifdef PLATFORM_SUPPORTS_TOUCH
+typedef enum {
+	TOUCH_DOWN,
+	TOUCH_MOVE,
+	TOUCH_UP
+} touch_event_t;
+
+void Touch_Event(long long finger, touch_event_t event, float x, float y);
+void Touch_Clear(void);
+void Touch_SetSafeTop(float inset);
+void Touch_Move(usercmd_t *cmd);
+void Touch_Draw(void);
+qboolean Touch_ADSFireInput(void);
+#endif
 
 typedef enum {
 	IN_STICK_LEFT,

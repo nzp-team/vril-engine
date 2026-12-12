@@ -197,11 +197,6 @@ typedef struct
 	vec3_t		gun_kick;		// temporary kick
 
 // pitch drifting vars
-	float		idealpitch;
-	float		pitchvel;
-	qboolean	nodrift;
-	float		driftmove;
-	double		laststop;
 
 	float		viewheight;
 	float		crouch;			// local amount for smoothing stepups
@@ -304,7 +299,6 @@ extern	cvar_t	cl_shownet;
 extern	cvar_t	cl_nolerp;
 
 extern	cvar_t	cl_pitchdriftspeed;
-extern	cvar_t	lookspring;
 extern	cvar_t	lookstrafe;
 extern	cvar_t	sensitivity;
 extern	cvar_t	in_tolerance;
@@ -441,8 +435,6 @@ void CL_NewTranslation (int slot);
 //
 // view
 //
-void V_StartPitchDrift (void);
-void V_StopPitchDrift (void);
 
 void V_RenderView (void);
 void V_UpdatePalette (void);
@@ -464,6 +456,8 @@ qboolean TraceLineN (vec3_t start, vec3_t end, vec3_t impact, vec3_t normal);
 #define 	EQUIPMENT_GRID_COLUMNS 4
 #define 	EQUIPMENT_GRID_ROWS 2
 
+void CL_EquipmentToggle(void);
+void CL_EquipmentSelect(int slot);
 int CL_EquipmentSlots(void);
 int CL_EquipmentSelectedSlot(void);
 int CL_EquipmentItem(int slot);

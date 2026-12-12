@@ -99,7 +99,6 @@ specified, when a file is found by the normal search path, it will be mirrored
 into the cache directory, then opened there.
 
 
-
 FIXME:
 The file "parms.txt" will be read out of the game directory and appended to the current command line arguments to allow different games to initialize startup parms differently.  This could be used to add a "-sspeed 22050" for the high quality sound edition.  Because they are added at the end, they will not override an explicit setting on the original command line.
 
@@ -176,18 +175,7 @@ int q_snprintf (char *str, size_t size, const char *format, ...)
 
 void Q_memset (void *dest, int fill, int count)
 {
-	int             i;
-	
-	if ( (((uintptr_t)dest | count) & 3) == 0)
-	{
-		count >>= 2;
-		unsigned int word = (unsigned char)fill * 0x01010101u;
-		for (i=0 ; i<count ; i++)
-			((unsigned int *)dest)[i] = word;
-	}
-	else
-		for (i=0 ; i<count ; i++)
-			((byte *)dest)[i] = fill;
+	memset(dest, fill, count);
 }
 
 void Q_memcpy (void *dest, void *src, int count)

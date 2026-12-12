@@ -37,11 +37,12 @@ function run_restart_stress_test()
 	set +o errexit
 	${command} > "${launch_log}" 2>&1 &
 	engine_pid=$!
-	tail -n 0 --pid="${engine_pid}" -F "${console_log}" &
+	tail -n 0 -F "${console_log}" &
 	tail_pid=$!
 	wait "${engine_pid}"
 	exit_status=$?
-	wait "${tail_pid}" || true
+	kill "${tail_pid}" 2>/dev/null || true
+	wait "${tail_pid}" 2>/dev/null || true
 	set -o errexit
 
 	if [[ "${exit_status}" -eq 0 ]] &&

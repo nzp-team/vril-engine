@@ -73,9 +73,7 @@ cvar_t	teamplay = {"teamplay","0",false,true};
 
 cvar_t	samelevel = {"samelevel","0"};
 
-#ifndef __WII__
-cvar_t	cl_maxfps = {"cl_maxfps", "30", true}; // dr_mabuse1981: maxfps setting
-#endif // __WII__ creates a timing issue within Dolphin emu - and vsync is always on anyhow
+cvar_t cl_maxfps = {"cl_maxfps", "30", true};
 
 #ifdef __PSP__
 cvar_t	show_bat = {"show_bat","0"};	// test
@@ -225,9 +223,7 @@ void Host_InitLocal (void)
     Cvar_RegisterVariable (&show_bat); // Crow_bar battery info
 #endif // __PSP__
 
-#ifndef __WII__
-	Cvar_RegisterVariable (&cl_maxfps); // dr_mabuse1981: maxfps setting
-#endif
+	Cvar_RegisterVariable (&cl_maxfps);
 	Cvar_RegisterVariable (&fraglimit);
 	Cvar_RegisterVariable (&timelimit);
 	Cvar_RegisterVariable (&teamplay);
@@ -533,10 +529,10 @@ qboolean Host_FilterTime (float time)
 #endif
 
 	realtime += (double)time;
-#ifndef __WII__
-   if (cl_maxfps.value < 1) Cvar_SetValue("cl_maxfps", 30);
+	if (cl_maxfps.value < 0)
+		Cvar_SetValue("cl_maxfps", 0);
 #ifdef PLATFORM_USES_FRAME_DEADLINES
-	if (!cls.timedemo && !(vid.vsync_rate > 0 && cl_maxfps.value >= vid.vsync_rate))
+	if (!cls.timedemo && cl_maxfps.value > 0 && !(vid.vsync_rate > 0 && cl_maxfps.value >= vid.vsync_rate))
 	{
 		if (frame_maxfps != cl_maxfps.value)
 		{
@@ -553,11 +549,7 @@ qboolean Host_FilterTime (float time)
 	else
 		frame_maxfps = 0;
 #else
-   if (!cls.timedemo && realtime - oldrealtime < 1.0/(double)cl_maxfps.value)
-		return false;		// framerate is too high
-#endif
-#else
-	if (!cls.timedemo && realtime - oldrealtime < 1.0f/60.0f)
+	if (!cls.timedemo && cl_maxfps.value > 0 && realtime - oldrealtime < 1.0/(double)cl_maxfps.value)
 		return false;		// framerate is too high
 #endif
 
@@ -580,7 +572,6 @@ qboolean Host_FilterTime (float time)
 
 	return true;
 }
-
 
 
 /*
@@ -750,7 +741,6 @@ void _Host_Frame (float time)
 
 	host_framecount++;
 }
-
 
 
 void Host_Frame (float time)

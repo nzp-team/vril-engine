@@ -90,7 +90,7 @@ void LoadingScreen_DrawProgressBar(void)
 	if (progress > 1)
 		progress = 1;
 
-	width = vid.width * 3 / 4;
+	width = UI_Width() * 3 / 4;
 	height = 2 * vid.scale;
 	if (height < 2)
 		height = 2;
@@ -201,6 +201,18 @@ static void LoadingScreen_LoadImage(void)
 
 static void LoadingScreen_DrawSkipPrompt(double elapsed)
 {
+	if (IN_GetActiveDevice() == IN_DEVICE_TOUCH) {
+		char *text = "TAP TO CONTINUE";
+		int width = getTextWidth(text, vid.scale);
+		int x = vid.width - UI_Offset() - width - 8 * vid.scale;
+		int y = vid.height - 5 * _CHAR_HEIGHT * vid.scale;
+		int alpha = 205 + (int)(50 * sin(elapsed * 2.0));
+		Draw_FillByColor(x - 4 * vid.scale, y - 4 * vid.scale, width + 8 * vid.scale,
+		  (_CHAR_HEIGHT + 8) * vid.scale, 0, 0, 0, 100);
+		Draw_ColoredString(x, y, text, 255, 255, 255, alpha, vid.scale);
+		return;
+	}
+
 	const int confirm_key = MENU_KEY_CONFIRM >= 0 ? MENU_KEY_CONFIRM :
 	  (IN_GetActiveDevice() == IN_DEVICE_GAMEPAD ? K_BOTTOMFACE : K_ENTER);
 	const int padding = 4 * vid.scale;
@@ -212,7 +224,7 @@ static void LoadingScreen_DrawSkipPrompt(double elapsed)
 	const char *confirm_name = Key_KeynumToString(confirm_key);
 	const int middle_width = confirm_icon > 0 ? 12 * vid.scale : getTextWidth((char *)confirm_name, vid.scale);
 	const int prompt_width = press_width + middle_width + gap + skip_width;
-	const int prompt_x = vid.width - prompt_width - (8 * vid.scale);
+	const int prompt_x = vid.width - UI_Offset() - prompt_width - (8 * vid.scale);
 	const int alpha = 205 + (int)(50 * sin(elapsed * 2.0));
 
 	Draw_FillByColor(prompt_x - padding, prompt_y - padding, prompt_width + (padding * 2), (_CHAR_HEIGHT * vid.scale) + (padding * 2), 0, 0, 0, 100);
@@ -356,12 +368,12 @@ void Menu_DrawLoadScreen (void)
 		Draw_FillByColor(0, vid.height - ((8 * vid.scale) * 2), vid.width, ((8 * vid.scale) * 2), 0, 0, 0, 175);
 
 		if (map_loadname_pretty != NULL) {
-			Draw_ColoredString(vid.width/64, 5 * vid.scale, map_loadname_pretty, 255, 255, 0, 255 * map_fade, vid.scale * 2);
+			Draw_ColoredString(UI_Offset() + UI_Width()/64, 5 * vid.scale, map_loadname_pretty, 255, 255, 0, 255 * map_fade, vid.scale * 2);
 		} else {
-			Draw_ColoredString(vid.width/64, 5 * vid.scale, map_loadname, 255, 255, 0, 255 * map_fade, vid.scale * 2);
+			Draw_ColoredString(UI_Offset() + UI_Width()/64, 5 * vid.scale, map_loadname, 255, 255, 0, 255 * map_fade, vid.scale * 2);
 		}
 
-		Draw_ColoredString(vid.width/64, 22 * vid.scale, LoadingScreen_GameModeName(), 255, 255, 255, 255 * mode_fade, vid.scale);
+		Draw_ColoredString(UI_Offset() + UI_Width()/64, 22 * vid.scale, LoadingScreen_GameModeName(), 255, 255, 255, 255 * mode_fade, vid.scale);
 
 		if (loadingtimechange < Sys_FloatTime ())
 		{

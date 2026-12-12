@@ -391,7 +391,7 @@ SCR_DrawFPS(void)
             blue = 255;
         }
         sprintf(st, "%4.0f fps", lastfps);
-        Draw_ColoredString(vid.width - getTextWidth(st, vid.scale) - (4 * vid.scale),
+        Draw_ColoredString(vid.width - UI_Offset() - getTextWidth(st, vid.scale) - (4 * vid.scale),
           2 * vid.scale, st, red, green, blue, 255, vid.scale);
     }
 } /* SCR_DrawFPS */
@@ -938,6 +938,9 @@ SCR_UpdateScreen(void)
         HUD_Draw();
         SCR_DrawConsole();
         Menu_Draw();
+#ifdef PLATFORM_SUPPORTS_TOUCH
+        Touch_Draw();
+#endif
     }
 
     if (scr_loadscreen.value) {

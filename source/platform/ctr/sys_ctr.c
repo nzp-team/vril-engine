@@ -288,7 +288,6 @@ void Sys_DefaultConfig(void)
 	Cbuf_AddText ("bind UPARROW \"impulse 10\"\n");
 	Cbuf_AddText ("bind DOWNARROW \"impulse 12\"\n");
 	//Cbuf_AddText ("lookstrafe \"1.000000\"\n");
-	//Cbuf_AddText ("lookspring \"0.000000\"\n");
 }
 
 void Sys_SetKeys(u32 keys, u32 state){
