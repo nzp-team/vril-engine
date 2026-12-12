@@ -172,7 +172,8 @@ COMMON_OBJS =	system.o \
 				render/r_warp.c \
 				platform/ctr/gl/gl_vidctr.c \
 				platform/ctr/touch_ctr.c \
-				crypter.c
+				crypter.c \
+				platform/ctr/filesystem_ctr.c
 
 CFILES		:=	$(COMMON_OBJS)
 CPPFILES	:=	
