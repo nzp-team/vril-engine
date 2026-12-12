@@ -143,7 +143,6 @@ void Host_Notarget_f (void)
 		SV_ClientPrintf ("notarget ON\n");
 }
 
-qboolean noclip_anglehack;
 
 void Host_Noclip_f (void)
 {
@@ -158,7 +157,6 @@ void Host_Noclip_f (void)
 
 	if (sv_player->v.movetype != MOVETYPE_NOCLIP)
 	{
-		noclip_anglehack = true;
 		sv_player->v.movetype = MOVETYPE_NOCLIP;
 		sv_player->v.flags = (int)sv_player->v.flags & ~(FL_ONGROUND | FL_WATERJUMP);
 		sv_player->v.groundentity = 0;
@@ -166,7 +164,6 @@ void Host_Noclip_f (void)
 	}
 	else
 	{
-		noclip_anglehack = false;
 		sv_player->v.movetype = MOVETYPE_WALK;
 		SV_ClientPrintf ("noclip OFF\n");
 	}
@@ -675,7 +672,6 @@ malformed_save:
 }
 
 
-
 //============================================================================
 
 /*
@@ -727,7 +723,6 @@ void Host_Version_f (void)
 	Con_Printf ("Version %4.2f\n", VERSION);
 	Con_Printf ("Exe: "__TIME__" "__DATE__"\n");
 }
-
 
 
 void Host_Say(qboolean teamonly)
@@ -981,8 +976,6 @@ void Host_Spawn_f (void)
 	{
 		// set up the edict
 		ent = host_client->edict;
-
-
 
 
 		memset (&ent->v, 0, progs->entityfields * 4);

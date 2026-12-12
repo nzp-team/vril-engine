@@ -159,7 +159,6 @@ extern cvar_t cl_textopacity;
 extern cvar_t cl_equipmenthud;
 extern cvar_t cl_colorblind;
 extern cvar_t cl_cinematic;
-extern cvar_t vid_ultrawide_limiter;
 extern cvar_t cl_crosshairdot;
 extern cvar_t cl_hitmarkers;
 extern cvar_t scr_serverstopwatch;
@@ -176,18 +175,6 @@ static image_t hud_hitmarker;
 static double hud_hitmarker_time;
 static double hud_hitmarker_ignore_time;
 static int hud_hitmarker_type;
-static int
-HUD_UltrawideOffset(void)
-{
-    int screen_width = (int) vid.width;
-    int safe_width;
-
-    if (!vid_ultrawide_limiter.value)
-        return 0;
-
-    safe_width = (vid.height * 4) / 3;
-    return screen_width > safe_width ? (screen_width - safe_width) / 2 : 0;
-}
 
 static float
 HUD_SmoothStep(float value)
@@ -548,11 +535,14 @@ HUD_ExpandUsePrint(const char * source, const char * button, const char * touch)
         }
 
         if (replacement) {
+            qboolean empty = !*replacement;
             while (*replacement && remaining > 1) {
                 *out++ = *replacement++;
                 remaining--;
             }
             source += 2;
+            if (empty && out > hud_usestring && out[-1] == ' ' && *source == ' ')
+                source++;
         } else {
             *out++ = *source++;
             remaining--;
@@ -573,7 +563,8 @@ HUD_UsePrint(int index, int cost)
     }
 
     hud_use_key = HUD_GetBoundKey(strstr(hud_useprint_strings[index], "%g") ? "+grenade" : "+use");
-    button      = HUD_KeyHasIcon(hud_use_key) ? "  " : HUD_UseKeyLabel(hud_use_key);
+    button      = IN_GetActiveDevice() == IN_DEVICE_TOUCH ? "" :
+      HUD_KeyHasIcon(hud_use_key) ? "  " : HUD_UseKeyLabel(hud_use_key);
 
     hud_usecost[0] = 0;
     HUD_ExpandUsePrint(hud_useprint_strings[index], button, touch);
@@ -588,12 +579,18 @@ HUD_UsePrint(int index, int cost)
 *    HUD_Useprint       *
 ************************/
 
+qboolean
+HUD_HasUsePrompt(void)
+{
+    return hud_usestring[0] && Sys_FloatTime() < hud_use_until && key_dest == key_game && cl.stats[STAT_HEALTH] > 0;
+}
+
 static void
 HUD_DrawUsePrint(void)
 {
     int y, x;
 
-    if (Sys_FloatTime() >= hud_use_until || key_dest != key_game || cl.stats[STAT_HEALTH] <= 0) {
+    if (!HUD_HasUsePrompt()) {
         scr_usetime_off = 0;
         return;
     }
@@ -602,10 +599,10 @@ HUD_DrawUsePrint(void)
     x = (vid.width - getTextWidth(hud_usestring, vid.scale)) / 2;
     HUD_DrawTextBackdrop(x, y, hud_usestring, hud_useprint_colors[hud_use_type][0],
       hud_useprint_colors[hud_use_type][1], hud_useprint_colors[hud_use_type][2], 255, vid.scale);
-    if (hud_use_has_button && HUD_KeyHasIcon(hud_use_key))
+    if (IN_GetActiveDevice() != IN_DEVICE_TOUCH && hud_use_has_button && HUD_KeyHasIcon(hud_use_key))
         HUD_DrawKeyIcon(x + hud_use_button_x - 3 * vid.scale, y - 4 * vid.scale,
           hud_use_key, 16 * vid.scale, 255);
-    else if (hud_use_has_button)
+    else if (IN_GetActiveDevice() != IN_DEVICE_TOUCH && hud_use_has_button)
         Draw_ColoredString(x + hud_use_button_x, y, (char *) HUD_UseKeyLabel(hud_use_key),
           255, 255, 0, 255, vid.scale);
     if (hud_usecost[0])
@@ -644,7 +641,7 @@ HUD_DrawWaypointBinding(int x, int y, const char * command, const char * action)
 static void
 HUD_Waypoint(void)
 {
-    int x     = 5 * vid.scale + HUD_UltrawideOffset();
+    int x     = 5 * vid.scale + UI_Offset();
     int y     = 5 * vid.scale;
     int width = 300 * vid.scale;
     int available_width = (int) vid.width - x * 2;
@@ -1234,8 +1231,8 @@ HUD_EndScreen(void)
     scoreboard_t * score;
     char text[96];
     int i, player, column;
-    int screen_width   = (int) vid.width;
-    qboolean condensed = screen_width <= 320 * vid.scale;
+    int screen_width   = UI_Width();
+    qboolean condensed = screen_width <= 320 * vid.scale + 0.5f;
     int panel_width    = (condensed ? 320 : 400) * vid.scale;
     int panel_x;
     int header_y      = 89 * vid.scale;
@@ -1256,7 +1253,7 @@ HUD_EndScreen(void)
 
     if (panel_width > screen_width)
         panel_width = screen_width;
-    panel_x = (screen_width - panel_width) / 2;
+    panel_x = UI_Offset() + (screen_width - panel_width) / 2;
 
     if (cl.stats[STAT_GAMEOVER] == GAMEOVER_DEATH ||
         (!cl.stats[STAT_GAMEOVER] && !scoreboard_held && !scoreboard_toggled)) {
@@ -1398,10 +1395,10 @@ HUD_Points(void)
     l = scoreboardlines;
 
 
-    x = 6 * vid.scale + HUD_UltrawideOffset();
+    x = 6 * vid.scale + UI_Offset();
 
     if (score_orientation == HUD_SCORE_ORI_RIGHT) {
-        x = vid.width - (6 * vid.scale) - (64 * vid.scale) - HUD_UltrawideOffset();
+        x = vid.width - (6 * vid.scale) - (64 * vid.scale) - UI_Offset();
     }
 
     for (i = 0 ; i < l ; i++) {
@@ -1460,10 +1457,10 @@ HUD_Point_Change(void)
         }
         progress = elapsed / 0.5f;
         alpha    = elapsed < 0.25f ? 1.0f : 1.0f - ((elapsed - 0.25f) / 0.25f);
-        base_x   = 70 * vid.scale + HUD_UltrawideOffset();
+        base_x   = 70 * vid.scale + UI_Offset();
 
         if (score_orientation == HUD_SCORE_ORI_RIGHT) {
-            base_x = vid.width - (70 * vid.scale) - HUD_UltrawideOffset() - (10 * vid.scale);
+            base_x = vid.width - (70 * vid.scale) - UI_Offset() - (10 * vid.scale);
         }
 
         base_y = vid.height - (69 * vid.scale) - change->player * (18 * vid.scale);
@@ -1706,10 +1703,10 @@ static int
 HUD_RoundCounterX(int round)
 {
     if (hud_round_orientation == HUD_ROUND_ORI_TOP_RIGHT)
-        return vid.width - HUD_UltrawideOffset() - 5 * vid.scale
+        return vid.width - UI_Offset() - 5 * vid.scale
                - HUD_RoundCounterWidth(round);
 
-    return 5 * vid.scale + HUD_UltrawideOffset();
+    return 5 * vid.scale + UI_Offset();
 }
 
 static int
@@ -1810,7 +1807,7 @@ HUD_DrawRoundIntro(void)
 
     HUD_WorldText((int) (localpha * 255));
     if (!has_chaptertitle)
-        Draw_ColoredString(6 * vid.scale + HUD_UltrawideOffset(), vid.height / 2 + 10 * vid.scale,
+        Draw_ColoredString(6 * vid.scale + UI_Offset(), vid.height / 2 + 10 * vid.scale,
           "'Nazi Zombies'", 255, 255, 255, (int) (localpha * 255), vid.scale);
 } /* HUD_DrawRoundIntro */
 
@@ -1873,7 +1870,7 @@ HUD_Rounds(void)
             }
             if (hud_round_orientation == HUD_ROUND_ORI_TOP_RIGHT) {
                 round_center_x += (((229.0f / 108.0f) * 2 - 0.2f)
-                  * ((vid.width - HUD_UltrawideOffset()) / (480.0f * vid.scale)) / 8)
+                  * (UI_Width() / (480.0f * vid.scale)) / 8)
                   * (frame_time * 250) * vid.scale;
                 round_center_y -= ((2 * (vid.height / (272.0f * vid.scale))) / 8)
                   * (frame_time * 250) * vid.scale;
@@ -1883,12 +1880,12 @@ HUD_Rounds(void)
                     round_center_y = HUD_RoundCounterY();
             } else {
                 round_center_x -= (((229.0f / 108.0f) * 2 - 0.2f)
-                  * ((vid.width - HUD_UltrawideOffset()) / (480.0f * vid.scale)) / 8)
+                  * (UI_Width() / (480.0f * vid.scale)) / 8)
                   * (frame_time * 250) * vid.scale;
                 round_center_y += ((2 * (vid.height / (272.0f * vid.scale))) / 8)
                   * (frame_time * 250) * vid.scale;
-                if (round_center_x < 3 * vid.scale + HUD_UltrawideOffset())
-                    round_center_x = 3 * vid.scale + HUD_UltrawideOffset();
+                if (round_center_x < 3 * vid.scale + UI_Offset())
+                    round_center_x = 3 * vid.scale + UI_Offset();
                 if (round_center_y > vid.height - 1 - 48 * vid.scale)
                     round_center_y = vid.height - 1 - 48 * vid.scale;
             }
@@ -1982,7 +1979,7 @@ HUD_DrawPerksDefault(void)
         double_tap_icon = doublepic;
 
     for (int column = (HUD_MAX_PERKS - 1) / 4; column >= 0; column--) {
-        x = (6 + column * 12) * vid.scale;
+        x = UI_Offset() + (6 + column * 12) * vid.scale;
         y = 2 * vid.scale;
 
         for (int i = column * 4; i < (column + 1) * 4 && i < HUD_MAX_PERKS; i++) {
@@ -2063,7 +2060,7 @@ HUD_DrawPerksAboveRound(void)
         double_tap_icon = doublepic;
 
     y = (vid.height - 48 * vid.scale - 4) - ((scale + gap));
-    x = 5 * vid.scale + HUD_UltrawideOffset();
+    x = 5 * vid.scale + UI_Offset();
 
     for (int i = 0; i < HUD_MAX_PERKS; i++) {
         if (!perk_order[i])
@@ -2100,7 +2097,7 @@ HUD_DrawPerksRightOfRound(void)
         double_tap_icon = doublepic;
 
     y = vid.height - (vid.scale * 2) - (scale + gap);
-    x = 70 * vid.scale + HUD_UltrawideOffset();
+    x = 70 * vid.scale + UI_Offset();
 
     if (hud_tally_until > 6 && hud_round_orientation == HUD_ROUND_ORI_BOTTOM_LEFT)
         x += 70 * vid.scale;
@@ -2273,14 +2270,14 @@ HUD_Ammo(void)
     if (IsDualWeapon(cl.stats[STAT_ACTIVEWEAPON])) {
         snprintf(full, sizeof(full), "%i %i/%i", cl.stats[STAT_CURRENTMAG2], cl.stats[STAT_CURRENTMAG],
           cl.stats[STAT_AMMO]);
-        x = vid.width - HUD_UltrawideOffset() - 50 * vid.scale - getTextWidth(full, vid.scale);
+        x = vid.width - UI_Offset() - 50 * vid.scale - getTextWidth(full, vid.scale);
         HUD_DrawTextBackdrop(x, y, full, 255, 255, 255, alpha, vid.scale);
         return;
     }
     snprintf(mag, sizeof(mag), "%i", cl.stats[STAT_CURRENTMAG]);
     snprintf(reserve, sizeof(reserve), "/%i", cl.stats[STAT_AMMO]);
     snprintf(full, sizeof(full), "%s%s", mag, reserve);
-    x = vid.width - HUD_UltrawideOffset() - 50 * vid.scale - getTextWidth(full, vid.scale);
+    x = vid.width - UI_Offset() - 50 * vid.scale - getTextWidth(full, vid.scale);
     HUD_DrawTextBackdrop(x, y, mag, mag_r, mag_r == 215 ? 0 : 255, mag_r == 215 ? 0 : 255, alpha, vid.scale);
     HUD_DrawTextBackdrop(x + getTextWidth(mag, vid.scale), y, reserve,
       reserve_r, reserve_r == 215 ? 0 : 255, reserve_r == 215 ? 0 : 255, alpha, vid.scale);
@@ -2328,7 +2325,8 @@ HUD_AmmoString(void)
 *******************/
 static void HUD_EquipmentHalo(int x, int y, int icon_size, qboolean available, int alpha);
 
-static void HUD_DrawEquipmentBlood(int x, int y, int alpha)
+void
+HUD_DrawEquipmentBlood(int x, int y, int alpha)
 {
     if (equipment_dpadpic >= 0)
         Draw_ColoredStretchPic(x - 24 * vid.scale, y - 24 * vid.scale, equipment_dpadpic,
@@ -2355,7 +2353,8 @@ static image_t HUD_EquipmentPicture(int slot)
     }
 }
 
-static void HUD_DrawEquipmentItem(int x, int y, int size, int slot, int alpha)
+void
+HUD_DrawEquipmentItem(int x, int y, int size, int slot, int alpha)
 {
     int count = CL_EquipmentCount(slot);
     image_t picture = HUD_EquipmentPicture(slot);
@@ -2390,12 +2389,14 @@ static void HUD_DrawGrenadeIcons(int right, int y, image_t picture, int count, i
 static void
 HUD_Grenades(void)
 {
+    if (IN_GetActiveDevice() == IN_DEVICE_TOUCH)
+        return;
     int alpha = HUD_GetAlphaForWeaponObjects();
     if (!alpha)
         return;
 
     float scale = vid.scale;
-    int right = vid.width - HUD_UltrawideOffset();
+    int right = vid.width - UI_Offset();
     int cx = right - 27 * scale;
     int cy = vid.height - HUD_EQUIPMENT_BOTTOM_OFFSET * scale;
     HUD_DrawEquipmentBlood(cx, cy, alpha);
@@ -2456,6 +2457,12 @@ static int HUD_EquipmentLegend(int x, int y, int key, const char *action)
 
 static void HUD_EquipmentUseHint(int y, const char *binding, const char *action)
 {
+    if (IN_GetActiveDevice() == IN_DEVICE_TOUCH) {
+        char *hint = !strcmp(binding, "equipment") ? "Tap equipment icon to choose" : "Hold E to use equipment";
+        HUD_DrawTextBackdrop((vid.width - getTextWidth(hint, vid.scale)) / 2,
+          y, hint, 255, 255, 255, 255, vid.scale);
+        return;
+    }
     const char *prefix;
     int key = HUD_FindBoundKey(binding, &prefix);
 
@@ -2498,6 +2505,42 @@ static void HUD_EquipmentHalo(int x, int y, int icon_size, qboolean available, i
     }
 }
 
+static void HUD_EquipmentLayout(int *x, int *y, int *width, int *height, int *cell_width, int *cell_height)
+{
+    qboolean touch = IN_GetActiveDevice() == IN_DEVICE_TOUCH;
+    float scale = vid.scale;
+    int columns = min(CL_EquipmentSlots(), EQUIPMENT_GRID_COLUMNS);
+    int rows = (CL_EquipmentSlots() + EQUIPMENT_GRID_COLUMNS - 1) / EQUIPMENT_GRID_COLUMNS;
+    *cell_width = (touch ? 44 : 32) * scale;
+    *cell_height = (touch ? 40 : 28) * scale;
+    *width = columns * *cell_width + 8 * scale;
+    *height = rows * *cell_height + 6 * scale;
+    *x = (vid.width - *width) / 2;
+    *y = vid.height - 44 * scale - *height;
+}
+
+int
+HUD_EquipmentTouchSlot(int px, int py)
+{
+    int x, y, width, height, cell_width, cell_height;
+    HUD_EquipmentLayout(&x, &y, &width, &height, &cell_width, &cell_height);
+    px -= x + (int)(4 * vid.scale);
+    py -= y + (int)(3 * vid.scale);
+    int columns = min(CL_EquipmentSlots(), EQUIPMENT_GRID_COLUMNS);
+    if (px < 0 || py < 0 || px >= columns * cell_width || py >= height - 6 * vid.scale)
+        return -1;
+    int slot = py / cell_height * EQUIPMENT_GRID_COLUMNS + px / cell_width;
+    return slot < CL_EquipmentSlots() ? slot : -1;
+}
+
+qboolean
+HUD_EquipmentTouchIcon(int x, int y)
+{
+    return cl.stats[STAT_HEALTH] > 0 && (cl.stats[STAT_EQUIPMENT] & EQUIPMENT_SUPPORTED) &&
+      fabsf(x - ((float)vid.width - 27 * vid.scale)) <= 18 * vid.scale &&
+      fabsf(y - ((float)vid.height - HUD_EQUIPMENT_BOTTOM_OFFSET * vid.scale)) <= 18 * vid.scale;
+}
+
 static void HUD_Equipment(void)
 {
     int state = cl.stats[STAT_EQUIPMENT];
@@ -2508,18 +2551,12 @@ static void HUD_Equipment(void)
     if (!cl.equipment_open)
         return;
 
-    int scale = vid.scale;
-    int cell_width = 32 * scale;
-    int cell_height = 28 * scale;
+    float scale = vid.scale;
+    int x, y, width, height, cell_width, cell_height;
     int padding_x = 4 * scale;
     int padding_y = 3 * scale;
-    int columns = min(CL_EquipmentSlots(), EQUIPMENT_GRID_COLUMNS);
-    int rows = (CL_EquipmentSlots() + EQUIPMENT_GRID_COLUMNS - 1) / EQUIPMENT_GRID_COLUMNS;
-    int width = columns * cell_width + 2 * padding_x;
-    int height = rows * cell_height + 2 * padding_y;
     int bottom = vid.height - 44 * scale;
-    int x = (vid.width - width) / 2;
-    int y = bottom - height;
+    HUD_EquipmentLayout(&x, &y, &width, &height, &cell_width, &cell_height);
     Draw_FillByColor(x, y, width, height, 12, 12, 12, 225);
     HUD_EquipmentOutline(x, y, width, height, 255, 255, 255);
 
@@ -2531,11 +2568,13 @@ static void HUD_Equipment(void)
         image_t picture = HUD_EquipmentPicture(i);
         int tint = available ? 255 : 145;
 
-        HUD_EquipmentHalo(tile_x + 16 * scale, tile_y + 13 * scale, icon_size, available, 255);
+        int inset_x = (cell_width - 32 * scale) / 2;
+        int inset_y = (cell_height - 28 * scale) / 2;
+        HUD_EquipmentHalo(tile_x + inset_x + 16 * scale, tile_y + inset_y + 13 * scale, icon_size, available, 255);
         if (picture >= 0)
-            Draw_ColoredStretchPic(tile_x + 5 * scale, tile_y + 2 * scale,
+            Draw_ColoredStretchPic(tile_x + inset_x + 5 * scale, tile_y + inset_y + 2 * scale,
               picture, icon_size, icon_size, 255, 255, 255, 255);
-        Draw_ColoredString(tile_x + 29 * scale - getTextWidth(va("%d", amount), scale), tile_y + 16 * scale,
+        Draw_ColoredString(tile_x + inset_x + 29 * scale - getTextWidth(va("%d", amount), scale), tile_y + inset_y + 16 * scale,
           va("%d", amount), tint, tint, tint, 255, scale);
         if (cl.equipment_highlight == i)
             HUD_EquipmentOutline(tile_x + scale, tile_y + scale,
@@ -2548,6 +2587,13 @@ static void HUD_Equipment(void)
         name = va("%s (unavailable)", name);
     HUD_DrawTextBackdrop((vid.width - getTextWidth((char *)name, scale)) / 2,
       bottom + 6 * scale, name, 255, 255, 255, 255, scale);
+
+    if (IN_GetActiveDevice() == IN_DEVICE_TOUCH) {
+        char *hint = "Tap to select; tap outside to cancel";
+        HUD_DrawTextBackdrop((vid.width - getTextWidth(hint, scale)) / 2,
+          bottom + 20 * scale, hint, 255, 255, 255, 255, scale);
+        return;
+    }
 
     int left = K_LEFTARROW;
     int right = K_RIGHTARROW;
@@ -2594,7 +2640,7 @@ HUD_Weapon(void)
 
     alpha = remaining > 2 ? 255 : (int) (remaining * 255 / 2);
 
-    x = (vid.width - HUD_UltrawideOffset() - (50 * vid.scale)) - getTextWidth(str, vid.scale);
+    x = (vid.width - UI_Offset() - (50 * vid.scale)) - getTextWidth(str, vid.scale);
     HUD_DrawTextBackdrop(x, y, str, 255, 255, 255, alpha, vid.scale);
 }
 
@@ -2608,7 +2654,7 @@ HUD_BettyPrompt(void)
 {
     if (cl.stats[STAT_EQUIPMENT] & EQUIPMENT_SUPPORTED) {
         if (!cl.equipment_open) {
-            qboolean picker = cl_equipmenthud.value != 0;
+            qboolean picker = (cl_equipmenthud.value != 0 || IN_GetActiveDevice() == IN_DEVICE_TOUCH);
             const char *name = HUD_EquipmentName(CL_EquipmentFind(EQUIPMENT_BETTY));
             HUD_EquipmentUseHint(60 * vid.scale, picker ? "equipment" : "impulse 33",
               picker ? "to choose equipment" : va("to use %s", *name ? name : "equipment"));
@@ -3063,11 +3109,11 @@ HUD_Stopwatches(void)
         return;
 
     HUD_FormatStopwatch(now - hud_map_start_time, text, sizeof(text));
-    x = vid.width - HUD_UltrawideOffset() - getTextWidth(text, vid.scale) - 2 * vid.scale;
+    x = vid.width - UI_Offset() - getTextWidth(text, vid.scale) - 2 * vid.scale;
     HUD_DrawTextBackdrop(x, 2 * vid.scale, text, 255, 165, 0, 255, vid.scale);
     if (scr_serverstopwatch.value >= 2) {
         HUD_FormatStopwatch(now - hud_round_start_time, text, sizeof(text));
-        x = vid.width - HUD_UltrawideOffset() - getTextWidth(text, vid.scale) - 2 * vid.scale;
+        x = vid.width - UI_Offset() - getTextWidth(text, vid.scale) - 2 * vid.scale;
         HUD_DrawTextBackdrop(x, 13 * vid.scale, text, 255, 255, 255, 255, vid.scale);
     }
 }
@@ -3082,7 +3128,7 @@ HUD_PlayerDebugInfo(void)
     if (scr_playerdebuginfo.value < 1)
         return;
 
-    x     = scr_playerdebuginfo_x.value * vid.scale + HUD_UltrawideOffset();
+    x     = scr_playerdebuginfo_x.value * vid.scale + UI_Offset();
     y     = scr_playerdebuginfo_y.value * vid.scale;
     speed = sqrtf(cl.velocity[0] * cl.velocity[0] + cl.velocity[1] * cl.velocity[1] + cl.velocity[2] * cl.velocity[2]);
     Draw_FillByColor(x - 4 * vid.scale, y - 4 * vid.scale, 150 * vid.scale,
@@ -3149,7 +3195,7 @@ HUD_Draw(void)
         return;
     }
 
-    HUD_Inventory(false, 6 * vid.scale, 8 * vid.scale, vid.width - 12 * vid.scale);
+    HUD_Inventory(false, UI_Offset() + 6 * vid.scale, 8 * vid.scale, UI_Width() - 12 * vid.scale);
     HUD_DrawHitmark();
 
     if (sv_gamemode.value == 3) {
@@ -3167,7 +3213,7 @@ HUD_Draw(void)
     int launcher = CL_EquipmentFind(EQUIPMENT_UNDERBARREL);
     if (cl.underbarrel_hint_until > Sys_FloatTime() && launcher >= 0 && !cl.equipment_open) {
         const char *name = HUD_EquipmentName(launcher);
-        if (cl_equipmenthud.value != 0 && HUD_GetBoundKey("equipment") >= 0) {
+        if (IN_GetActiveDevice() == IN_DEVICE_TOUCH || (cl_equipmenthud.value != 0 && HUD_GetBoundKey("equipment") >= 0)) {
             HUD_EquipmentUseHint(60 * vid.scale, "equipment", va("and select %s", name));
             HUD_EquipmentUseHint(72 * vid.scale, "+grenade", "to draw it");
         } else {

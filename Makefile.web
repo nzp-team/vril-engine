@@ -1,0 +1,52 @@
+WEB := 1
+WEB_DEBUG ?= 0
+CC := emcc
+BUILD ?= build/web
+TARGET ?= $(BUILD)/engine.js
+ifeq ($(WEB_DEBUG),1)
+CFLAGS ?= -O1 -g3
+else
+CFLAGS ?= -O3 -flto
+LDFLAGS += -O3 -flto
+endif
+.DEFAULT_GOAL := all
+include Makefile.sdl
+
+.PHONY: web-shell
+all: web-shell
+WEB_NODE_MODULES ?= /opt/web/node_modules
+WEB_FILES := index.html launcher.js content.js manifest.webmanifest
+web-shell: $(addprefix $(BUILD)/,$(WEB_FILES)) $(BUILD)/nzportable.png $(BUILD)/service-worker.js
+$(addprefix $(BUILD)/,$(WEB_FILES)): $(BUILD)/%: source/platform/sdl/web/%
+	@mkdir -p $(@D)
+	cp $< $@
+
+$(BUILD)/nzportable.png: source/platform/sdl/art/nzportable.png
+	@mkdir -p $(@D)
+	cp $< $@
+
+$(BUILD)/vendor/js-sha256.min.js: $(WEB_NODE_MODULES)/js-sha256/build/sha256.min.js $(wildcard $(WEB_NODE_MODULES)/../package-lock.json)
+	@mkdir -p $(@D)
+	cp $< $@
+
+$(BUILD)/vendor/js-sha256.LICENSE.txt: $(WEB_NODE_MODULES)/js-sha256/LICENSE.txt $(wildcard $(WEB_NODE_MODULES)/../package-lock.json)
+	@mkdir -p $(@D)
+	cp $< $@
+
+$(BUILD)/vendor/fflate.min.js: $(WEB_NODE_MODULES)/fflate/umd/index.js $(wildcard $(WEB_NODE_MODULES)/../package-lock.json)
+	@mkdir -p $(@D)
+	cp $< $@
+
+$(BUILD)/vendor/fflate.LICENSE.txt: $(WEB_NODE_MODULES)/fflate/LICENSE $(wildcard $(WEB_NODE_MODULES)/../package-lock.json)
+	@mkdir -p $(@D)
+	cp $< $@
+
+$(BUILD)/icon-%.png: source/platform/sdl/art/nzportable.png
+	@mkdir -p $(@D)
+	ffmpeg -v error -y -i $< -vf scale=$*:$* $@
+
+$(BUILD)/engine.wasm: $(TARGET)
+	@test -f $@
+
+$(BUILD)/service-worker.js: source/platform/sdl/web/service-worker.js Makefile.web $(TARGET) $(BUILD)/engine.wasm $(addprefix $(BUILD)/,$(WEB_FILES)) $(BUILD)/nzportable.png $(BUILD)/icon-192.png $(BUILD)/icon-512.png $(BUILD)/vendor/js-sha256.min.js $(BUILD)/vendor/js-sha256.LICENSE.txt $(BUILD)/vendor/fflate.min.js $(BUILD)/vendor/fflate.LICENSE.txt $(wildcard $(BUILD)/content/manifest.json)
+	python3 -c 'import hashlib, pathlib, sys; p = pathlib.Path(sys.argv[1]); digest = hashlib.sha256(p.read_bytes() + b"".join(pathlib.Path(f).read_bytes() for f in sys.argv[3:])).hexdigest()[:16]; pathlib.Path(sys.argv[2]).write_text(p.read_text().replace("@BUILD_ID@", digest))' $< $@ $(filter-out $<,$^)

@@ -162,7 +162,6 @@ void R_TimeGraph (void)
 //a = (int)((r_refdef.vieworg[2] + 1024)/1)%(int)r_graphheight.value;
 //a = fabs(velocity[0])/20;
 //a = ((int)fabs(origin[0])/8)%20;
-//a = (cl.idealpitch + 30)/5;
 	r_timings[timex] = a;
 	a = timex;
 

@@ -34,7 +34,6 @@ cvar_t	cl_shownet = {"cl_shownet","0"};	// can be 0, 1, or 2
 cvar_t	cl_nolerp = {"cl_nolerp","0"};
 cvar_t	cl_lightning_zadjust = {"cl_lightning_zadjust", "0", true};
 
-cvar_t	lookspring = {"lookspring","0", true};
 cvar_t	lookstrafe = {"lookstrafe","0", true};
 cvar_t	sensitivity = {"sensitivity","3", true};
 cvar_t	in_tolerance = {"tolerance","0.25", true};
@@ -57,7 +56,8 @@ cvar_t 	cl_colorblind = {"cl_colorblind", "0", true};
 cvar_t  cl_equipmenthud = {"cl_equipmenthud", "0", true};
 cvar_t 	cl_textopacity = {"cl_textopacity", "0.20", true};
 cvar_t 	cl_cinematic = {"cl_cinematic", "0", true};
-cvar_t 	vid_ultrawide_limiter = {"vid_ultrawide_limiter", "0", true};
+
+cvar_t 	vid_ui_aspect = {"vid_ui_aspect", "2", true};
 cvar_t 	cl_crosshairdot = {"cl_crosshairdot", "0", true};
 cvar_t 	scr_serverstopwatch = {"scr_serverstopwatch", "0", true};
 cvar_t 	scr_playerdebuginfo = {"scr_playerdebuginfo", "0", true};
@@ -216,8 +216,6 @@ void CL_Disconnect_f (void)
 	if (sv.active)
 		Host_ShutdownServer (false);
 }
-
-
 
 
 /*
@@ -1121,6 +1119,13 @@ void CL_PlayerColor(int player, int *red, int *green, int *blue)
 	*blue = palette[index][2];
 }
 
+
+static void CL_LegacyUIAspect_f(void)
+{
+	if (Cmd_Argc() == 2)
+		Cvar_SetValue("vid_ui_aspect", Q_atof(Cmd_Argv(1)) != 0 ? 1 : 2);
+}
+
 /*
 =================
 CL_Init
@@ -1148,7 +1153,6 @@ void CL_Init (void)
 	Cvar_RegisterVariable (&cl_anglespeedkey);
 	Cvar_RegisterVariable (&cl_shownet);
 	Cvar_RegisterVariable (&cl_nolerp);
-	Cvar_RegisterVariable (&lookspring);
 	Cvar_RegisterVariable (&lookstrafe);
 	Cvar_RegisterVariable (&cl_rocket2grenade);
 	Cvar_RegisterVariable (&cl_deadbodyfilter);
@@ -1178,7 +1182,8 @@ void CL_Init (void)
 	Cvar_RegisterVariable (&cl_textopacity);
 	Cvar_RegisterVariable (&cl_equipmenthud);
 	Cvar_RegisterVariable (&cl_cinematic);
-	Cvar_RegisterVariable (&vid_ultrawide_limiter);
+	Cvar_RegisterVariable (&vid_ui_aspect);
+	Cmd_AddCommand ("vid_ultrawide_limiter", CL_LegacyUIAspect_f);
 	Cvar_RegisterVariable (&cl_crosshairdot);
 	Cvar_RegisterVariable (&scr_serverstopwatch);
 	Cvar_RegisterVariable (&scr_playerdebuginfo);

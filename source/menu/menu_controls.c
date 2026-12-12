@@ -179,7 +179,7 @@ void Menu_Controls_ApplyAnubMode (void)
 
 void Menu_Controls_ApplySettings (void)
 {
-    // no op
+    Host_WriteConfiguration();
     Menu_SetSound(MENU_SND_ENTER);
 }
 
@@ -271,7 +271,10 @@ void Menu_Controls_Draw (void)
 #endif
 
 	// Bindings
-	Menu_DrawButton (controls_buttons++, controls_index++, "BINDINGS", "Change Input Bindings.", Menu_Bindings_Set);
+	if (IN_GetActiveDevice() == IN_DEVICE_TOUCH)
+		Menu_DrawDisabledButton(controls_buttons++, controls_index++, "BINDINGS");
+	else
+		Menu_DrawButton (controls_buttons++, controls_index++, "BINDINGS", "Change Input Bindings.", Menu_Bindings_Set);
 
 	Menu_DrawDivider(-2.5);
 	Menu_DrawButton(-2, controls_index++, "APPLY", "Save & Apply Settings.", Menu_Controls_ApplySettings);

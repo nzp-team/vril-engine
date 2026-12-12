@@ -155,7 +155,6 @@ void IN_PlatformMove(usercmd_t *cmd)
 	// Smooth touch coordinates without losing subpixel movement.
 	x = (touch.px + touch_x) * 0.5f;
 	y = (touch.py + touch_y) * 0.5f;
-	V_StopPitchDrift();
 	cl.viewangles[YAW] -= (x - touch_x) * sensitivity.value * 0.5f;
 	cl.viewangles[PITCH] += (y - touch_y) * sensitivity.value * 0.5f
 		* (IN_LookInverted() ? -1.0f : 1.0f);

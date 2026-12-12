@@ -20,6 +20,8 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "menu_defs.h"
 #include <assert.h>
 
+extern cvar_t vid_ui_aspect;
+
 menuframe_t 	current_frame;
 
 int				MENU_KEY_CONFIRM = -1;
@@ -141,6 +143,23 @@ void UI_SetAlignment (int alignment_x, int alignment_y)
 	current_frame.point_y = alignment_y;
 }
 
+int UI_Width(void)
+{
+	int width = vid.width;
+
+	if ((int)vid_ui_aspect.value == 1)
+		width = vid.height * 4 / 3;
+	else if ((int)vid_ui_aspect.value == 2)
+		width = vid.height * 16 / 9;
+
+	return width < (int)vid.width ? width : (int)vid.width;
+}
+
+int UI_Offset(void)
+{
+	return ((int)vid.width - UI_Width()) / 2;
+}
+
 void UI_Align (int *x, int *y)
 {
     switch (current_frame.point_x) {
@@ -151,7 +170,7 @@ void UI_Align (int *x, int *y)
 			// no op
             break;
         case UI_ANCHOR_RIGHT:
-            *x = vid.width - (*x*vid.scale);
+            *x = vid.width - UI_Offset() - (*x*vid.scale);
             break;
     }
 
@@ -177,7 +196,7 @@ int UI_X(int x)
     if (x == (int)vid.width) return x;
 
     //printf("x %i\n", x);
-    int ret = (x * vid.scale);
+    int ret = UI_Offset() + (x * vid.scale);
     //printf("ret %i\n", ret);
     return (ret);
 }
@@ -212,7 +231,7 @@ int UI_H(int h)
 
 void Menu_SetInputDevice (in_device_t device)
 {
-	if (device == IN_DEVICE_KEYBOARD_MOUSE) {
+	if (device != IN_DEVICE_GAMEPAD) {
 	MENU_KEY_CONFIRM = K_ENTER;
 	MENU_KEY_BACK = K_ESCAPE;
 	MENU_KEY_DELETE = K_DELETE;

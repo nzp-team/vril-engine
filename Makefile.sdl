@@ -1,3 +1,4 @@
+.DEFAULT_GOAL := all
 CROSS_COMPILE ?=
 ifneq ($(strip $(CROSS_COMPILE)),)
 ifeq ($(origin CC),default)
@@ -12,22 +13,35 @@ DATA_DIR ?= build/data
 CPPFLAGS := -Isource -I$(BUILD) -DGLQUAKE -DPLATFORM_SDL -DPLATFORM_CONFIRM_IS_ENTER \
 			-DGL_SILENCE_DEPRECATION -DPLATFORM_DIRECTORY=sdl -DPLATFORM_RENDERER=gl \
 			-DMAX_AI_COUNT=24 -DPLATFORM_USES_GENERIC_GLYPHS -DPLATFORM_SUPPORTS_HIGH_FRAMERATES \
-			-DPLATFORM_SUPPORTS_VIDEO_OPTIONS -DPLATFORM_SUPPORTS_GYRO -DPLATFORM_SUPPORTS_RUMBLE \
-			-DPLATFORM_SUPPORTS_LIGHTBAR
+			-DPLATFORM_SUPPORTS_RESOLUTION_SCALE -DPLATFORM_USES_FRAME_DEADLINES -DPLATFORM_SUPPORTS_TOUCH \
+			-DPLATFORM_SUPPORTS_GYRO -DPLATFORM_SUPPORTS_RUMBLE -DPLATFORM_SUPPORTS_LIGHTBAR
 CFLAGS ?= -O2 -g
-CFLAGS += -std=gnu99 -Wall -Wno-unused-variable -Wno-unused-but-set-variable $(shell $(PKG_CONFIG) --cflags sdl2 | sed 's/-Dmain=SDL_main//')
+CFLAGS += -std=gnu99 -Wall -Wno-unused-variable -Wno-unused-but-set-variable -MMD -MP
+ifeq ($(WEB),1)
+CPPFLAGS := $(filter-out -DPLATFORM_SUPPORTS_GYRO -DPLATFORM_SUPPORTS_RUMBLE -DPLATFORM_SUPPORTS_LIGHTBAR,$(CPPFLAGS))
+CFLAGS += -sUSE_SDL=2 --use-port=sdl2_mixer:formats=mp3
+LDLIBS := -sUSE_SDL=2 --use-port=sdl2_mixer:formats=mp3 -lm
+LDFLAGS += -sMIN_WEBGL_VERSION=1 -sMAX_WEBGL_VERSION=1 \
+	-sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=201326592 -sMAXIMUM_MEMORY=1073741824 \
+	-sSTACK_SIZE=2097152 -sMODULARIZE=1 -sEXPORT_NAME=createVril \
+	-sENVIRONMENT=web -sFORCE_FILESYSTEM=1 -sASSERTIONS=$(WEB_DEBUG) \
+	-sEXPORTED_RUNTIME_METHODS=FS,IDBFS,callMain -sINVOKE_RUN=0 -lidbfs.js
+else
+CPPFLAGS += -DPLATFORM_SUPPORTS_VIDEO_OPTIONS
+CFLAGS += $(shell $(PKG_CONFIG) --cflags sdl2 | sed 's/-Dmain=SDL_main//')
+endif
 ifneq ($(findstring clang,$(shell $(CC) --version)),)
 CFLAGS += -Wno-unknown-warning-option -Wno-unknown-pragmas
 endif
 ifeq ($(WERROR),1)
 CFLAGS += -Werror
 endif
+ifneq ($(WEB),1)
 LDLIBS := $(shell $(PKG_CONFIG) --libs sdl2) -lSDL2_mixer -lm
 TARGET_TRIPLE := $(shell $(CC) -dumpmachine)
 ifneq ($(findstring mingw,$(TARGET_TRIPLE)),)
 LDLIBS += -static \
 	-lopengl32 \
-	-lglu32 \
 	-lws2_32 \
 	-lsetupapi \
 	-lole32 \
@@ -40,20 +54,31 @@ LDLIBS += -static \
 else ifeq ($(shell uname -s),Darwin)
 LDLIBS += -framework OpenGL
 else
-LDLIBS += -lGL -lGLU
+LDLIBS += -lGL
+endif
 endif
 
 ENGINE_SOURCES := $(wildcard source/*.c) $(wildcard source/menu/*.c) $(wildcard source/qcvm/*.c) $(wildcard source/render/*.c) $(wildcard source/tests/*.c)
 SDL_SOURCES := $(wildcard source/platform/sdl/*.c) $(wildcard source/platform/sdl/gl/*.c)
 SOURCES := $(filter-out source/render/r_model_soft.c,$(ENGINE_SOURCES)) $(SDL_SOURCES)
+ifeq ($(WEB),1)
+SOURCES := $(filter-out source/platform/sdl/net_udp_sdl.c source/platform/sdl/net_dgrm.c,$(SOURCES))
+endif
 OBJECTS := $(patsubst source/%.c,$(BUILD)/%.o,$(SOURCES))
+ifeq ($(WEB),1)
+$(OBJECTS): Makefile.web
+endif
+-include $(OBJECTS:.o=.d)
 
 .PHONY: all clean run
 all: $(TARGET)
 
-$(OBJECTS): source/nzportable_def.h source/vid.h
+$(OBJECTS): Makefile.sdl source/nzportable_def.h source/vid.h
+$(BUILD)/platform/sdl/gl/gl_hyena.o: source/platform/sdl/gl/gl_api.h source/platform/sdl/gl/gl_shaders.h
+$(BUILD)/platform/sdl/gl/gl_vidsdl.o: source/platform/sdl/gl/gl_api.h
 $(filter $(BUILD)/menu/%,$(OBJECTS)): source/menu/menu_defs.h
 
+ifneq ($(WEB),1)
 ICON_PNG ?= source/platform/sdl/art/nzportable.png
 ICON_SIZE ?= 128
 ICON_H := $(BUILD)/nzportable_icon.h
@@ -63,6 +88,7 @@ $(ICON_H): $(ICON_PNG)
 	ffmpeg -v error -y -i $< -vf scale=$(ICON_SIZE):$(ICON_SIZE) -f rawvideo -pix_fmt rgba $(BUILD)/nzportable_icon.rgba
 	cd $(BUILD) && xxd -i nzportable_icon.rgba | sed 's/^unsigned /static const unsigned /' > nzportable_icon.h
 $(filter %/gl_vidsdl.o,$(OBJECTS)): $(ICON_H)
+endif
 
 ifneq ($(findstring mingw,$(TARGET_TRIPLE)),)
 WINDRES ?= $(CROSS_COMPILE)windres
@@ -85,7 +111,7 @@ $(BUILD)/_build_info.h:
 	   echo '#define BUILD_DATE "$(shell date -u +%Y-%m-%dT%H:%M:%SZ)"'; } > $@
 
 $(TARGET): $(OBJECTS)
-	$(CC) $(OBJECTS) $(LDLIBS) -o $@
+	$(CC) $(OBJECTS) $(LDFLAGS) $(LDLIBS) -o $@
 
 $(BUILD)/%.o: source/%.c $(BUILD)/_build_info.h
 	@mkdir -p $(@D)

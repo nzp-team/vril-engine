@@ -99,8 +99,7 @@ void Menu_Bindings_PrevPage (void)
 
 void Menu_Bindings_Apply (void)
 {
-    // TODO
-    // Neccessary??
+    Host_WriteConfiguration();
 }
 
 void Menu_Bindings_PrevMenu (void)

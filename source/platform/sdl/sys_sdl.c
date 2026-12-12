@@ -1,3 +1,21 @@
+/*
+Copyright (C) 2026 NZ:P Team
+
+This program is free software; you can redistribute it and/or
+modify it under the terms of the GNU General Public License
+as published by the Free Software Foundation; either version 2
+of the License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+
+See the GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program; if not, write to the Free Software
+Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA 02111-1307, USA.
+*/
 #include "../../nzportable_def.h"
 #include "../../menu/menu_defs.h"
 #include "sdl_local.h"
@@ -9,13 +27,102 @@
 #include <sys/stat.h>
 #include <dirent.h>
 #include <unistd.h>
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
 
 #define MAX_HANDLES 32
 #define DEFAULT_MEMORY_MB 128
 
+static quakeparms_t parms;
+static startup_arguments_t startup;
+static double sdl_oldtime;
+
+int mouse_dx;
+int mouse_dy;
+
 static FILE *sys_handles[MAX_HANDLES];
 qboolean isDedicated;
 qboolean sdl_running = true;
+
+#ifdef __EMSCRIPTEN__
+extern char chat_buffer[32], key_lines[32][256];
+extern int edit_line, key_linepos;
+extern void Key_Message(int key);
+extern void Key_Console(int key);
+
+EM_JS(void, Web_ReportError, (const char *error), {
+    Module.onVrilError?.(UTF8ToString(error));
+});
+
+EM_JS(void, Web_ReportQuit, (), {
+    Module.onVrilQuit?.();
+});
+
+EM_JS(int, Web_TouchCancelled, (), {
+    const cancelled = !!Module.touchCancelled;
+    Module.touchCancelled = false;
+    return cancelled;
+});
+
+EM_JS(void, Web_ReportTextInput, (int mode, const char *text, int limit), {
+    Module.onVrilTextInput?.(mode, UTF8ToString(text), limit);
+});
+
+EM_JS(void, Web_ReadTextInput, (char *text, int size), {
+    stringToUTF8(Module.textInput.value, text, size);
+});
+
+static void Web_UpdateTextInput(void)
+{
+	if (key_dest == key_message)
+		Web_ReportTextInput(2, chat_buffer, sizeof(chat_buffer) - 1);
+	else if (key_dest == key_console)
+		Web_ReportTextInput(1, key_lines[edit_line] + 1, sizeof(key_lines[0]) - 2);
+	else
+		Web_ReportTextInput(0, "", 0);
+}
+
+EMSCRIPTEN_KEEPALIVE void Web_TextInputAction(int action)
+{
+	if (action == 0) {
+		Sys_SendKeyEvents();
+		Cbuf_Execute();
+	} else if (key_dest == key_message || key_dest == key_console) {
+		if (action == 1) {
+			char text[256];
+			int i, length = 0;
+
+			Web_ReadTextInput(text, sizeof(text));
+			for (i = 0; text[i]; ++i)
+				if (text[i] >= 32 && text[i] <= 126)
+					text[length++] = text[i];
+			text[length] = 0;
+
+			if (key_dest == key_message) {
+				for (i = 0; i < sizeof(chat_buffer) - 1; ++i)
+					Key_Message('\b');
+				for (i = 0; text[i]; ++i)
+					Key_Message(text[i]);
+			} else {
+				Q_strncpyz(key_lines[edit_line] + 1, text, sizeof(key_lines[0]) - 1);
+				key_linepos = strlen(key_lines[edit_line]);
+			}
+		} else if (action == 2) {
+			if (key_dest == key_message)
+				Key_Message(K_ENTER);
+			else
+				Key_Console(K_ENTER);
+		} else if (action == 3) {
+			if (key_dest == key_message)
+				Key_Message(K_ESCAPE);
+			else
+				Con_ToggleConsole_f();
+		}
+	}
+	Web_UpdateTextInput();
+}
+#endif
 
 static qboolean SDL_ArgumentsRequestHeadless(int argc, char **argv)
 {
@@ -116,7 +223,17 @@ void Sys_MakeCodeWriteable(unsigned long startaddr, unsigned long length) { (voi
 
 void Sys_PrintSystemInfo(void) { Con_Printf("Vril Engine SDL (%s)\n", SDL_GetPlatform()); }
 void Sys_Printf(char *fmt, ...) { va_list args; va_start(args, fmt); vfprintf(stdout, fmt, args); va_end(args); }
-void Sys_SystemError(char *error) { fprintf(stderr, "Vril Engine: %s\n", error); if (SDL_WasInit(SDL_INIT_VIDEO)) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Vril Engine", error, sdl_window); SDL_Quit(); exit(1); }
+void Sys_SystemError(char *error) {
+	fprintf(stderr, "Vril Engine: %s\n", error);
+#ifdef __EMSCRIPTEN__
+	emscripten_cancel_main_loop();
+	Web_ReportError(error);
+#else
+	if (SDL_WasInit(SDL_INIT_VIDEO)) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Vril Engine", error, sdl_window);
+#endif
+	SDL_Quit();
+	exit(1);
+}
 void Sys_Quit(void) { sdl_running = false; }
 double Sys_FloatTime(void) { static Uint64 start; Uint64 now = SDL_GetPerformanceCounter(); if (!start) start = now; return (double)(now - start) / SDL_GetPerformanceFrequency(); }
 char *Sys_ConsoleInput(void) { return NULL; }
@@ -131,7 +248,13 @@ void Sys_CaptureScreenshot(void)
 	unsigned char *pixels;
 	int width = vid.width;
 	int height = vid.height;
+#ifdef __EMSCRIPTEN__
+	int row_size = width * 4;
+
+	SCR_UpdateScreen();
+#else
 	int row_size = width * 3;
+#endif
 	int y;
 
 	pixels = malloc((size_t)row_size * height);
@@ -140,8 +263,14 @@ void Sys_CaptureScreenshot(void)
 		return;
 	}
 
+#ifndef __EMSCRIPTEN__
 	glReadBuffer(GL_BACK);
+#endif
 	glPixelStorei(GL_PACK_ALIGNMENT, 1);
+#ifdef __EMSCRIPTEN__
+	glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+	screenshot = SDL_CreateRGBSurfaceWithFormat(0, width, height, 32, SDL_PIXELFORMAT_RGBA32);
+#else
 	glReadPixels(0, 0, width, height, GL_RGB, GL_UNSIGNED_BYTE, pixels);
 
 #if SDL_BYTEORDER == SDL_BIG_ENDIAN
@@ -150,6 +279,7 @@ void Sys_CaptureScreenshot(void)
 #else
 	screenshot = SDL_CreateRGBSurface(0, width, height, 24,
 		0x0000ff, 0x00ff00, 0xff0000, 0);
+#endif
 #endif
 	if (!screenshot) {
 		Con_Printf("Could not create screenshot surface: %s\n", SDL_GetError());
@@ -160,6 +290,17 @@ void Sys_CaptureScreenshot(void)
 	for (y = 0; y < height; ++y)
 		memcpy((byte *)screenshot->pixels + y * screenshot->pitch,
 			pixels + (height - y - 1) * row_size, row_size);
+
+#ifdef __EMSCRIPTEN__
+	SDL_Surface *rgb = SDL_ConvertSurfaceFormat(screenshot, SDL_PIXELFORMAT_RGB24, 0);
+	SDL_FreeSurface(screenshot);
+	if (!rgb) {
+		Con_Printf("Could not convert screenshot surface: %s\n", SDL_GetError());
+		free(pixels);
+		return;
+	}
+	screenshot = rgb;
+#endif
 
 	if (SDL_SaveBMP(screenshot, "capture.bmp") != 0)
 		Con_Printf("Could not save capture.bmp: %s\n", SDL_GetError());
@@ -182,9 +323,6 @@ void Sys_DefaultConfig(void)
 	Cbuf_AddText("bind ` toggleconsole\n");
 }
 
-
-int mouse_dx;
-int mouse_dy;
 
 static int SDL_KeyToQuake(SDL_Keycode key)
 {
@@ -232,8 +370,8 @@ static int SDL_KeyToQuake(SDL_Keycode key)
 
 static int SDL_StringToKeynum(const char *name)
 {
-	SDL_Scancode scancode = SDL_GetScancodeFromName(name);
-	return scancode != SDL_SCANCODE_UNKNOWN ? K_SDL_SCANCODE_BASE + scancode : -1;
+	SDL_Keycode key = SDL_GetKeyFromName(name);
+	return key != SDLK_UNKNOWN ? SDL_KeyToQuake(key) : -1;
 }
 
 static const char *SDL_KeynumToString(int keynum)
@@ -281,6 +419,12 @@ void Sys_SendKeyEvents(void)
 {
 	SDL_Event event;
 	static qboolean trigger_down[2];
+#ifdef __EMSCRIPTEN__
+	static qboolean web_pause_key;
+	qboolean touch_cancelled = Web_TouchCancelled();
+	if (touch_cancelled)
+		Touch_Clear();
+#endif
 	if (!SDL_WasInit(SDL_INIT_EVENTS))
 		return;
 	while (SDL_PollEvent(&event)) {
@@ -288,17 +432,38 @@ void Sys_SendKeyEvents(void)
 		switch (event.type) {
 		case SDL_QUIT: sdl_running = false; break;
 		case SDL_KEYDOWN: case SDL_KEYUP:
-			if (event.type == SDL_KEYDOWN) { IN_SetActiveDevice(IN_DEVICE_KEYBOARD_MOUSE); Menu_SetInputDevice(IN_DEVICE_KEYBOARD_MOUSE); }
+			if (event.type == SDL_KEYDOWN) {
+				IN_SetActiveDevice(IN_DEVICE_KEYBOARD_MOUSE);
+				Menu_SetInputDevice(IN_DEVICE_KEYBOARD_MOUSE);
+			}
 			if (event.type == SDL_KEYDOWN && !event.key.repeat &&
 				event.key.keysym.sym == SDLK_BACKQUOTE && key_dest == key_menu) {
 				Con_ToggleConsole_f();
 				break;
 			}
 			key = SDL_KeyToQuake(event.key.keysym.sym);
-			if (key && !event.key.repeat) Key_Event(key, event.type == SDL_KEYDOWN);
+#ifdef __EMSCRIPTEN__
+
+			if (key == 'p' && !event.key.repeat) {
+				if (event.type == SDL_KEYDOWN)
+					web_pause_key = !in_bind && (key_dest == key_game || key_dest == key_menu_pause) &&
+						keybindings['p'] && !strcmp(keybindings['p'], "togglemenu");
+				if (web_pause_key)
+					key = K_ESCAPE;
+				if (event.type == SDL_KEYUP)
+					web_pause_key = false;
+			}
+#endif
+			if (key && !event.key.repeat)
+				Key_Event(key, event.type == SDL_KEYDOWN);
 			break;
 		case SDL_MOUSEBUTTONDOWN: case SDL_MOUSEBUTTONUP:
-			if (event.type == SDL_MOUSEBUTTONDOWN) { IN_SetActiveDevice(IN_DEVICE_KEYBOARD_MOUSE); Menu_SetInputDevice(IN_DEVICE_KEYBOARD_MOUSE); }
+			if (event.button.which == SDL_TOUCH_MOUSEID)
+				break;
+			if (event.type == SDL_MOUSEBUTTONDOWN) {
+				IN_SetActiveDevice(IN_DEVICE_KEYBOARD_MOUSE);
+				Menu_SetInputDevice(IN_DEVICE_KEYBOARD_MOUSE);
+			}
 			key = SDL_MouseToQuake(event.button.button);
 			if (key && !in_bind && (key_dest == key_menu || key_dest == key_menu_pause)) {
 				int x, y;
@@ -311,32 +476,64 @@ void Sys_SendKeyEvents(void)
 			} else if (key) Key_Event(key, event.type == SDL_MOUSEBUTTONDOWN);
 			break;
 		case SDL_MOUSEMOTION:
-			if (event.motion.xrel || event.motion.yrel) { IN_SetActiveDevice(IN_DEVICE_KEYBOARD_MOUSE); Menu_SetInputDevice(IN_DEVICE_KEYBOARD_MOUSE); }
+			if (event.motion.which == SDL_TOUCH_MOUSEID)
+				break;
+			if (event.motion.xrel || event.motion.yrel) {
+				IN_SetActiveDevice(IN_DEVICE_KEYBOARD_MOUSE);
+				Menu_SetInputDevice(IN_DEVICE_KEYBOARD_MOUSE);
+			}
 			if (key_dest == key_menu || key_dest == key_menu_pause) {
 				int x, y;
 				SDL_MenuCoordinates(event.motion.x, event.motion.y, &x, &y);
 				Menu_MouseMove(x, y);
 			}
-			else { mouse_dx += event.motion.xrel; mouse_dy += event.motion.yrel; }
+			else {
+				mouse_dx += event.motion.xrel;
+				mouse_dy += event.motion.yrel;
+			}
 			break;
 		case SDL_MOUSEWHEEL:
+			if (event.wheel.which == SDL_TOUCH_MOUSEID)
+				break;
+			IN_SetActiveDevice(IN_DEVICE_KEYBOARD_MOUSE);
+			Menu_SetInputDevice(IN_DEVICE_KEYBOARD_MOUSE);
 			if (in_bind || (key_dest != key_menu && key_dest != key_menu_pause)) {
 				key = event.wheel.y > 0 ? K_MWHEELUP : event.wheel.y < 0 ? K_MWHEELDOWN : 0;
-				if (key) { Key_Event(key, true); Key_Event(key, false); }
+				if (key) {
+					Key_Event(key, true);
+					Key_Event(key, false);
+				}
 			} else {
 				if (event.wheel.y > 0) Menu_IncreaseCursor();
 				if (event.wheel.y < 0) Menu_DecreaseCursor();
 			}
 			break;
+		case SDL_FINGERDOWN: case SDL_FINGERMOTION: case SDL_FINGERUP:
+#ifdef __EMSCRIPTEN__
+			if (touch_cancelled)
+				break;
+#endif
+			if (event.tfinger.touchId != SDL_MOUSE_TOUCHID)
+				Touch_Event(event.tfinger.fingerId,
+					event.type == SDL_FINGERDOWN ? TOUCH_DOWN : event.type == SDL_FINGERUP ? TOUCH_UP : TOUCH_MOVE,
+					event.tfinger.x, event.tfinger.y);
+			break;
 		case SDL_CONTROLLERBUTTONDOWN: case SDL_CONTROLLERBUTTONUP:
 			IN_SDLControllerActivated(event.cbutton.which);
-			if (event.type == SDL_CONTROLLERBUTTONDOWN) { IN_SetActiveDevice(IN_DEVICE_GAMEPAD); Menu_SetInputDevice(IN_DEVICE_GAMEPAD); }
+			if (event.type == SDL_CONTROLLERBUTTONDOWN) {
+				IN_SetActiveDevice(IN_DEVICE_GAMEPAD);
+				Menu_SetInputDevice(IN_DEVICE_GAMEPAD);
+			}
 			key = SDL_ControllerToQuake(event.cbutton.button);
-			if (key) Key_Event(key, event.type == SDL_CONTROLLERBUTTONDOWN);
+			if (key)
+				Key_Event(key, event.type == SDL_CONTROLLERBUTTONDOWN);
 			break;
 		case SDL_CONTROLLERAXISMOTION:
 			IN_SDLControllerActivated(event.caxis.which);
-			if (event.caxis.value > 8192 || event.caxis.value < -8192) { IN_SetActiveDevice(IN_DEVICE_GAMEPAD); Menu_SetInputDevice(IN_DEVICE_GAMEPAD); }
+			if (event.caxis.value > 8192 || event.caxis.value < -8192) {
+				IN_SetActiveDevice(IN_DEVICE_GAMEPAD);
+				Menu_SetInputDevice(IN_DEVICE_GAMEPAD);
+			}
 			if (event.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT ||
 				event.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT) {
 				int trigger = event.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT ? 0 : 1;
@@ -350,22 +547,53 @@ void Sys_SendKeyEvents(void)
 		case SDL_CONTROLLERDEVICEADDED: IN_SDLControllerAdded(event.cdevice.which); break;
 		case SDL_CONTROLLERDEVICEREMOVED: IN_SDLControllerRemoved(event.cdevice.which); break;
 		case SDL_WINDOWEVENT:
+			if (event.window.event == SDL_WINDOWEVENT_FOCUS_LOST || event.window.event == SDL_WINDOWEVENT_HIDDEN)
+				IN_ClearPendingInput();
 			if (event.window.event == SDL_WINDOWEVENT_SIZE_CHANGED || event.window.event == SDL_WINDOWEVENT_RESIZED)
 				VID_SDLResize();
 			break;
 		}
 	}
-	SDL_SetRelativeMouseMode((key_dest == key_game && SDL_GetKeyboardFocus() == sdl_window) ? SDL_TRUE : SDL_FALSE);
+#ifdef __EMSCRIPTEN__
+	Web_UpdateTextInput();
+	IN_SetMouseToRelative(key_dest == key_game && IN_GetActiveDevice() != IN_DEVICE_TOUCH);
+#else
+	SDL_SetRelativeMouseMode((key_dest == key_game && IN_GetActiveDevice() != IN_DEVICE_TOUCH &&
+		SDL_GetKeyboardFocus() == sdl_window) ? SDL_TRUE : SDL_FALSE);
+#endif
+}
+
+static void SDL_ShutdownEngine(void)
+{
+	if (host_initialized)
+		Host_Shutdown();
+	free(parms.membase);
+	Startup_FreeArguments(&startup);
+	SDL_Quit();
+}
+
+static void SDL_EngineFrame(void)
+{
+	double now = Sys_FloatTime();
+	if (sdl_running) {
+		Host_Frame(now - sdl_oldtime);
+		music_update();
+		sdl_oldtime = now;
+	}
+#ifdef __EMSCRIPTEN__
+	if (!sdl_running) {
+		emscripten_cancel_main_loop();
+		SDL_ShutdownEngine();
+		Web_ReportQuit();
+	}
+#endif
 }
 
 int main(int argc, char **argv)
 {
-	quakeparms_t parms;
-	startup_arguments_t startup;
 	const char *base_directory;
 	char startup_error[256];
 	size_t heap_size;
-	double oldtime;
 	qboolean headless_test;
 	memset(&parms, 0, sizeof(parms));
 	if (!Startup_LoadArguments(&startup, argc, argv, "setup.ini",
@@ -402,17 +630,13 @@ int main(int argc, char **argv)
 	parms.argc = com_argc;
 	parms.argv = com_argv;
 	Host_Init(&parms);
-	oldtime = Sys_FloatTime();
-	while (sdl_running) {
-		double now = Sys_FloatTime();
-		Host_Frame(now - oldtime);
-		music_update();
-		oldtime = now;
-	}
-	if (host_initialized)
-		Host_Shutdown();
-	free(parms.membase);
-	Startup_FreeArguments(&startup);
-	SDL_Quit();
+	sdl_oldtime = Sys_FloatTime();
+#ifdef __EMSCRIPTEN__
+	emscripten_set_main_loop(SDL_EngineFrame, 0, 1);
+#else
+	while (sdl_running)
+		SDL_EngineFrame();
+	SDL_ShutdownEngine();
+#endif
 	return 0;
 }

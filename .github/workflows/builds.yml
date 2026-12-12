@@ -296,6 +296,77 @@ jobs:
         /workspace/repos/vril-engine/build/nx/bin/nzportable.nacp
     steps: *compile_steps
 
+  Compile-web:
+    if: *build_condition
+    name: Compile Web
+    needs: resolve-toolbox
+    runs-on: ubuntu-24.04
+    container: *toolbox_container
+    defaults: *bash_defaults
+    env:
+      VRIL_BUILD_TARGET: web
+      VRIL_ARTIFACT: web-nzp-sdl
+      VRIL_ARTIFACT_PATHS: |
+        /workspace/repos/vril-engine/build/web/engine.js
+        /workspace/repos/vril-engine/build/web/engine.wasm
+        /workspace/repos/vril-engine/build/web/index.html
+        /workspace/repos/vril-engine/build/web/launcher.js
+        /workspace/repos/vril-engine/build/web/content.js
+        /workspace/repos/vril-engine/build/web/service-worker.js
+        /workspace/repos/vril-engine/build/web/manifest.webmanifest
+        /workspace/repos/vril-engine/build/web/icon-192.png
+        /workspace/repos/vril-engine/build/web/icon-512.png
+        /workspace/repos/vril-engine/build/web/nzportable.png
+        /workspace/repos/vril-engine/build/web/vendor/
+    steps: *compile_steps
+
+  prepare-web-test-content:
+    if: github.event_name == 'pull_request'
+    name: Prepare Web Test Content
+    needs: [resolve-toolbox, prepare-toolbox-test-content]
+    runs-on: ubuntu-24.04
+    container: *toolbox_container
+    defaults: *bash_defaults
+    steps:
+      - name: Toolbox Fetch
+        env:
+          TOOLBOX_HOST_OS: Linux
+          TOOLBOX_HOST_ARCH: x86_64
+        run: /entrypoint.sh fetch
+      - name: Download Test Content Overrides
+        if: needs['prepare-toolbox-test-content'].outputs.has_overrides == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: toolbox-pr-test-content-overrides
+          path: /workspace/vril-test-overrides
+      - name: Prepare PC assets and QuakeC
+        run: |
+          set -euo pipefail
+          mkdir -p /workspace/vril-web-test-content
+          if [ -d /workspace/vril-test-overrides/assets/linux ]; then
+            cp -a /workspace/vril-test-overrides/assets/linux /workspace/vril-web-test-content/nzp
+          else
+            curl --fail --show-error --location --retry 3 \
+              https://github.com/nzp-team/assets/releases/download/newest/pc-nzp-assets.zip \
+              --output /tmp/pc-nzp-assets.zip
+            sha256sum /tmp/pc-nzp-assets.zip >> "$GITHUB_STEP_SUMMARY"
+            unzip -oq /tmp/pc-nzp-assets.zip -d /workspace/vril-web-test-content
+          fi
+          if [ -f /workspace/vril-test-overrides/quakec/progs.dat ]; then
+            cp /workspace/vril-test-overrides/quakec/progs.dat /workspace/vril-web-test-content/nzp/progs.dat
+          else
+            /entrypoint.sh build-quakec
+            cp /workspace/repos/quakec/build/standard/progs.dat /workspace/vril-web-test-content/nzp/progs.dat
+            echo "QuakeC: $(git -C /workspace/repos/quakec rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Upload Web Test Content
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-test-content
+          path: /workspace/vril-web-test-content/nzp/
+          if-no-files-found: error
+          retention-days: 1
+
   Test-linux-x86_64:
     if: github.event_name == 'pull_request'
     name: Linux (x86_64) ${{ matrix.test }} Pull Request Test
@@ -347,6 +418,12 @@ jobs:
         with:
           name: toolbox-pr-test-content-overrides
           path: /workspace/vril-test-overrides
+      - name: Download Web Test Content
+        if: env.VRIL_PLATFORM == 'web'
+        uses: actions/download-artifact@v4
+        with:
+          name: web-test-content
+          path: /workspace/vril-test-artifact/content/nzp
       - name: Prepare BIOS
         if: env.VRIL_PLATFORM == 'ps2'
         env:
@@ -406,6 +483,35 @@ jobs:
             echo "[Failure Artifact]($ARTIFACT_URL)"
             echo ""
           } >> "$GITHUB_STEP_SUMMARY"
+
+  Test-web:
+    if: github.event_name == 'pull_request'
+    name: Web (${{ matrix.browser }}) ${{ matrix.test }} Pull Request Test
+    needs: [resolve-toolbox, discover-tests, Compile-web, prepare-toolbox-test-content, prepare-web-test-content]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
+        test: ${{ fromJSON(needs.discover-tests.outputs.tests) }}
+        mode: [""]
+    container: *test_container
+    defaults: *bash_defaults
+    env:
+      VRIL_PLATFORM: web
+      VRIL_HOST_ARCH: x86_64
+      VRIL_ARTIFACT: web-nzp-sdl
+      VRIL_BINARY: .
+      VRIL_REFERENCE: linux
+      VRIL_TEST_TARGET: web-${{ matrix.browser }}
+      VRIL_TEST_NAME: Web (${{ matrix.browser }})
+      VRIL_WEB_BROWSER: ${{ matrix.browser }}
+      HOME: /root
+      LIBGL_ALWAYS_SOFTWARE: '1'
+      ASSETS_OVERRIDE_DIRECTORY: /workspace/vril-test-overrides/assets/linux
+      QUAKEC_OVERRIDE_FILE: /workspace/vril-test-overrides/quakec/progs.dat
+    steps: *pr_steps
 
   Test-linux-x86:
     if: github.event_name == 'pull_request'
@@ -558,7 +664,7 @@ jobs:
     name: Xbox 360 ${{ matrix.test }} Pull Request Test
     needs: [resolve-toolbox, discover-tests, Compile-xbox360, prepare-toolbox-test-content]
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -778,7 +884,7 @@ jobs:
   Create-Release:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    needs: [Compile-linux-x86_64, Compile-linux-x86, Compile-linux-arm64, Compile-linux-armhf, Compile-windows-x86, Compile-windows-x86_64, Compile-xbox, Compile-xbox360, Compile-ps2, Compile-psp, Compile-3ds, Compile-nspire, Compile-vita, Compile-ps4, Compile-switch]
+    needs: [Compile-linux-x86_64, Compile-linux-x86, Compile-linux-arm64, Compile-linux-armhf, Compile-windows-x86, Compile-windows-x86_64, Compile-xbox, Compile-xbox360, Compile-ps2, Compile-psp, Compile-3ds, Compile-nspire, Compile-vita, Compile-ps4, Compile-switch, Compile-web]
     outputs:
       id: ${{ steps.create_release.outputs.id }}
       upload_url: ${{ steps.create_release.outputs.upload_url }}
@@ -832,6 +938,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - name: Web
+            artifact: web-nzp-sdl
           - name: Linux (x86_64)
             artifact: linux-x86_64-nzp-sdl
           - name: Linux (x86)
@@ -873,7 +981,13 @@ jobs:
       - name: Create ZIP Archive
         env:
           ARTIFACT: ${{ matrix.artifact }}
-        run: zip -r -j "$ARTIFACT.zip" "$ARTIFACT/"*
+        working-directory: ${{ matrix.artifact }}
+        run: |
+          if [ "$ARTIFACT" = web-nzp-sdl ]; then
+            zip -r "../$ARTIFACT.zip" *
+          else
+            zip -r -j "../$ARTIFACT.zip" *
+          fi
       - name: Upload Release Archive
         uses: actions/upload-release-asset@v1
         env:

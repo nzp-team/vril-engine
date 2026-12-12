@@ -183,9 +183,9 @@ void Menu_Lobby_Draw (void)
     float lobby_delta = menu_lobby_countdown - (float)Sys_FloatTime();
     sprintf(game_starting, "Game Starting In..  %i", (int)lobby_delta);
     if (lobby_delta > 0) {
-        int image_width = (vid.width/3)/vid.scale;
+        int image_width = (UI_Width()/3)/vid.scale;
         int image_height = (vid.height/3)/vid.scale;
-        int map_region_center = 150 + ((((vid.width/vid.scale)-150)/2)+2);
+        int map_region_center = 150 + ((((UI_Width()/vid.scale)-150)/2)+2);
         int x_pos = map_region_center;
         int y_pos = big_bar_height + small_bar_height + image_height;
 
@@ -193,8 +193,8 @@ void Menu_Lobby_Draw (void)
         Menu_DrawStringCentered(x_pos*vid.scale, y_pos, game_starting, 255, 255, 255, 255);
 
         // Countdown bar
-        Menu_DrawFill(x_pos, y_pos - (_CHAR_HEIGHT+2), ((float)(image_width*vid.scale)*(lobby_delta/(vid.width/60))/2), (vid.height/vid.scale)/36, 136, 136*(lobby_delta/(vid.width/60)), 136*(lobby_delta/(vid.width/60)), 230);
-        Menu_DrawFill(x_pos, y_pos - (_CHAR_HEIGHT+2), -((float)(image_width*vid.scale)*(lobby_delta/(vid.width/60))/2), (vid.height/vid.scale)/36, 136, 136*(lobby_delta/(vid.width/60)), 136*(lobby_delta/(vid.width/60)), 230);
+        Menu_DrawFill(x_pos, y_pos - (_CHAR_HEIGHT+2), ((float)(image_width*vid.scale)*(lobby_delta/(UI_Width()/60))/2), (vid.height/vid.scale)/36, 136, 136*(lobby_delta/(UI_Width()/60)), 136*(lobby_delta/(UI_Width()/60)), 230);
+        Menu_DrawFill(x_pos, y_pos - (_CHAR_HEIGHT+2), -((float)(image_width*vid.scale)*(lobby_delta/(UI_Width()/60))/2), (vid.height/vid.scale)/36, 136, 136*(lobby_delta/(UI_Width()/60)), 136*(lobby_delta/(UI_Width()/60)), 230);
 
         if (menu_lobby_last != floorf(lobby_delta)) {
             Menu_SetSound(MENU_SND_BEEP);

@@ -213,7 +213,6 @@ void SV_ClearDatagram (void);
 
 int SV_ModelIndex (char *name);
 
-void SV_SetIdealPitch (void);
 
 void SV_AddUpdates (void);
 

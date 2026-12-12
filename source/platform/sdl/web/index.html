@@ -1,0 +1,66 @@
+<!--
+Copyright (C) 2026 NZ:P Team
+
+This program is free software; you can redistribute it and/or
+modify it under the terms of the GNU General Public License
+as published by the Free Software Foundation; either version 2
+of the License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+
+See the GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program; if not, write to the Free Software
+Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA 02111-1307, USA.
+-->
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#6e0d00">
+<title>Nazi Zombies: Portable</title>
+<meta name="description" content="Call of Duty: Zombies reimplementation targetting several platforms. https://docs.nzp.gay/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Nazi Zombies: Portable">
+<meta property="og:description" content="Call of Duty: Zombies reimplementation targetting several platforms. https://docs.nzp.gay/">
+<meta property="og:url" content="https://nzp.gay/">
+<meta property="og:image" content="https://raw.githubusercontent.com/nzp-team/vril-engine/main/source/platform/sdl/art/nzportable.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="icon" type="image/png" sizes="1000x1000" href="nzportable.png">
+<style>
+  html, body { margin:0; width:100%; height:100%; overflow:hidden; background:#000; color:#fff; font:16px sans-serif; }
+  #loading { position:absolute; top:50%; left:50%; transform:translate(-50%,-50%); width:min(560px,80vw); }
+  #actions { display:flex; flex-wrap:wrap; gap:8px; }
+  [hidden] { display:none !important; }
+  button { padding:10px 14px; border:1px solid #777; background:#222; color:#fff; font:inherit; cursor:pointer; }
+  button:disabled { opacity:.5; cursor:wait; }
+  #hint { color:#aaa; font-size:14px; line-height:1.5; }
+  #status { white-space:pre-line; overflow-wrap:anywhere; }
+  progress { width:100%; height:8px; border:0; appearance:none; background:#333; }
+  progress::-webkit-progress-bar { background:#333; }
+  progress::-webkit-progress-value { background:#ccc; }
+  progress::-moz-progress-bar { background:#ccc; }
+  canvas { position:fixed; inset:0; width:100%; height:100%; outline:none; touch-action:none; user-select:none; -webkit-user-select:none; --safe-top:env(safe-area-inset-top,0px); }
+</style>
+<div id="loading">
+  <p id="status" role="status">Loading…</p>
+  <progress id="progress" max="1" value="0"></progress>
+  <div id="actions" hidden>
+    <button id="play" type="button">Play</button>
+    <button id="install" type="button">Install PWA (Offline + Mods)</button>
+    <button id="directory" type="button" hidden>Load Content Directory</button>
+    <button id="export" type="button" hidden>Export Game Data (for Mod Installation)</button>
+  </div>
+  <p id="hint"></p>
+  <input id="content-directory" type="file" webkitdirectory multiple hidden>
+</div>
+<canvas id="canvas" width="960" height="540" tabindex="0" aria-label="Game" hidden></canvas>
+<script src="vendor/js-sha256.min.js"></script>
+<script src="vendor/fflate.min.js"></script>
+<script src="content.js"></script>
+<script src="launcher.js"></script>
+</html>

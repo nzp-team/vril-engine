@@ -26,7 +26,7 @@ char* fps_string;
 char* particles_string;
 char* retro_string;
 char* dithering_string;
-char* ultrawide_string;
+char* ui_aspect_string;
 #ifdef PLATFORM_SUPPORTS_VIDEO_OPTIONS
 char* fullscreen_string;
 char* vsync_string;
@@ -34,6 +34,10 @@ extern cvar_t vid_fullscreen;
 extern cvar_t r_vsync;
 void VID_SetFullscreen(qboolean fullscreen);
 void VID_SetVSync(qboolean vsync);
+#endif
+
+#ifdef PLATFORM_SUPPORTS_RESOLUTION_SCALE
+extern cvar_t vid_render_scale;
 #endif
 
 #ifdef PLATFORM_USES_PROJECTION_WIDESCREEN
@@ -54,7 +58,7 @@ extern cvar_t v_brightness;
 extern cvar_t r_runqmbparticles;
 extern cvar_t r_retro;
 extern cvar_t r_dithering;
-extern cvar_t vid_ultrawide_limiter;
+extern cvar_t vid_ui_aspect;
 #ifdef PLATFORM_SUPPORTS_OVERSCAN
 extern cvar_t vid_overscan;
 #endif
@@ -107,9 +111,9 @@ void Menu_Video_ApplyDithering (void)
     Cvar_SetValue ("r_dithering", current_dithering);
 }
 
-void Menu_Video_ApplyUltrawide (void)
+void Menu_Video_ApplyUIAspect (void)
 {
-    Cvar_SetValue ("vid_ultrawide_limiter", !vid_ultrawide_limiter.value);
+    Cvar_SetValue ("vid_ui_aspect", ((int)vid_ui_aspect.value + 1) % 3);
 }
 
 #ifdef PLATFORM_SUPPORTS_VIDEO_OPTIONS
@@ -126,7 +130,7 @@ void Menu_Video_ApplyVSync (void)
 
 void Menu_Configuration_ApplySettings (void)
 {
-    // no op
+    Host_WriteConfiguration();
     Menu_SetSound(MENU_SND_ENTER);
 }
 
@@ -175,10 +179,16 @@ void Menu_Video_SetStrings (void)
         dithering_string = "DISABLED";
     }
 
-    if ((int)vid_ultrawide_limiter.value == 1) {
-        ultrawide_string = "ENABLED";
-    } else {
-        ultrawide_string = "DISABLED";
+    switch ((int)vid_ui_aspect.value) {
+        case 1:
+            ui_aspect_string = "4:3";
+            break;
+        case 2:
+            ui_aspect_string = "16:9";
+            break;
+        default:
+            ui_aspect_string = "NATIVE";
+            break;
     }
 
 #ifdef PLATFORM_SUPPORTS_VIDEO_OPTIONS
@@ -212,12 +222,12 @@ void Menu_Video_Draw (void)
     Menu_DrawOptionButton (1, fps_string);
 
     // Max FPS
-    Menu_DrawButton (2, video_items++, "MAX FPS", "Sets the max FPS Value.", NULL);
+    Menu_DrawButton (2, video_items++, "MAX FPS", "0 disables the FPS limit; VSync can still limit frame rate.", NULL);
 #ifdef PLATFORM_SUPPORTS_HIGH_FRAMERATES
-    Menu_DrawOptionSlider (2, video_items-1, 5, 500, cl_maxfps, "cl_maxfps", true, true, 5.0f);
+    Menu_DrawOptionSlider (2, video_items-1, 0, 500, cl_maxfps, "cl_maxfps", false, true, 5.0f);
 #else
-    Menu_DrawOptionSlider (2, video_items-1, 5, 60, cl_maxfps, "cl_maxfps", true, true, 5.0f);
-#endif // PLATFORM_SUPPORTS_HIGH_FRAMERATES
+    Menu_DrawOptionSlider (2, video_items-1, 0, 60, cl_maxfps, "cl_maxfps", false, true, 5.0f);
+#endif
 
     // Field of View
     Menu_DrawButton (3, video_items++, "FIELD OF VIEW", "Change Camera Field of View", NULL);
@@ -227,9 +237,9 @@ void Menu_Video_Draw (void)
     Menu_DrawButton (4, video_items++, "BRIGHTNESS", "Adjust screen brightness.", NULL);
     Menu_DrawOptionSlider (4, video_items-1, 0, 1, v_brightness, "brightness", false, false, 0.1f);
 
-    // Ultrawide Mode
-    Menu_DrawButton (5, video_items++, "ULTRAWIDE MODE", "Condenses HUD closer to center of Display.", Menu_Video_ApplyUltrawide);
-    Menu_DrawOptionButton (5, ultrawide_string);
+
+    Menu_DrawButton (5, video_items++, "UI ASPECT RATIO", "Set the width used by menus and HUD.", Menu_Video_ApplyUIAspect);
+    Menu_DrawOptionButton (5, ui_aspect_string);
 
     // Particles 
     Menu_DrawButton (6, video_items++, "PARTICLES", "Trade Particle Effects for Performance.", Menu_Video_ApplyParticles);
@@ -253,6 +263,11 @@ void Menu_Video_Draw (void)
         Menu_DrawButton (option_order, video_items++, "DITHERING", "Toggle Decrease in Color Banding", Menu_Video_ApplyDithering);
         Menu_DrawOptionButton (option_order++, dithering_string);
     }
+
+#ifdef PLATFORM_SUPPORTS_RESOLUTION_SCALE
+    Menu_DrawButton (option_order, video_items++, "RESOLUTION SCALE", "Scale 3D Rendering Resolution.", NULL);
+    Menu_DrawOptionSlider (option_order++, video_items-1, VID_RENDER_SCALE_MIN, VID_RENDER_SCALE_MAX, vid_render_scale, "vid_render_scale", false, true, 1.0f);
+#endif
 
 #ifdef PLATFORM_SUPPORTS_VIDEO_OPTIONS
     Menu_DrawButton (option_order, video_items++, "FULLSCREEN", "Toggle desktop fullscreen mode.", Menu_Video_ApplyFullscreen);

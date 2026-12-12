@@ -84,6 +84,7 @@ int	eval_gravity;
 int eval_idealpitch, eval_pitch_speed;
 int eval_path_direct_retry_time;
 int eval_is_using_mouse;
+int eval_auto_semiauto, eval_toggle_ads, eval_aim_hold;
 int eval_equipment_hud[MAX_PLAYER_EQUIPMENT];
 
 // Half_life modes. Crow_bar
@@ -106,6 +107,9 @@ void FindEdictFieldOffsets (void)
 	eval_gravity = FindFieldOffset ("gravity");
 	eval_path_direct_retry_time = FindFieldOffset ("path_direct_retry_time");
 	eval_is_using_mouse = FindFieldOffset ("is_using_mouse");
+	eval_auto_semiauto = FindFieldOffset ("auto_semiauto");
+	eval_toggle_ads = FindFieldOffset ("toggle_ads");
+	eval_aim_hold = FindFieldOffset ("aim_hold");
 	for (int i = 0; i < MAX_PLAYER_EQUIPMENT; i++)
 		eval_equipment_hud[i] = FindFieldOffset(va("equipment_hud[%d]", i));
 
@@ -1452,7 +1456,6 @@ void PR_Init (void)
 	Cmd_AddCommand ("builtinlist", PR_BuiltInList_f);	// 2001-09-14 Enhanced BuiltIn Function System (EBFS) by Maddes
 	// 2001-09-14 Enhanced BuiltIn Function System (EBFS) by Maddes  end
 }
-
 
 
 edict_t *EDICT_NUM(int n)

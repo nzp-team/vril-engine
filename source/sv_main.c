@@ -58,7 +58,6 @@ void SV_Init (void)
 	extern	cvar_t	sv_stopspeed;
 	extern	cvar_t	sv_maxspeed;
 	extern	cvar_t	sv_accelerate;
-	extern	cvar_t	sv_idealpitchscale;
 	extern	cvar_t	sv_aim;
 
 	Cvar_RegisterVariable (&sv_maxvelocity);
@@ -68,7 +67,6 @@ void SV_Init (void)
 	Cvar_RegisterVariable (&sv_stopspeed);
 	Cvar_RegisterVariable (&sv_maxspeed);
 	Cvar_RegisterVariable (&sv_accelerate);
-	Cvar_RegisterVariable (&sv_idealpitchscale);
 	Cvar_RegisterVariable (&sv_aim);
 	Cvar_RegisterVariable (&sv_nostep);
 	Cvar_RegisterVariable (&pm_stepdown);
@@ -383,7 +381,6 @@ void SV_CheckForNewClients (void)
 		net_activeconnections++;
 	}
 }
-
 
 
 /*
@@ -722,7 +719,6 @@ void SV_WriteClientdataToMessage (edict_t *ent, sizebuf_t *msg)
 //
 // send the current viewpos offset from the view entity
 //
-	SV_SetIdealPitch ();		// how much to look up / down ideally
 
 // a fixangle might get lost in a dropped packet.  Oh well.
 	if ( ent->v.fixangle )
@@ -738,8 +734,6 @@ void SV_WriteClientdataToMessage (edict_t *ent, sizebuf_t *msg)
 	if (ent->v.view_ofs[2] != DEFAULT_VIEWHEIGHT)
 		bits |= SU_VIEWHEIGHT;
 
-	if (ent->v.idealpitch)
-		bits |= SU_IDEALPITCH;
 
 	if (ent->v.perks)
 		bits |= SU_PERKS;
@@ -792,8 +786,6 @@ void SV_WriteClientdataToMessage (edict_t *ent, sizebuf_t *msg)
 	if (bits & SU_VIEWHEIGHT)
 		MSG_WriteChar (msg, ent->v.view_ofs[2]);
 
-	if (bits & SU_IDEALPITCH)
-		MSG_WriteChar (msg, ent->v.idealpitch);
 
 	if (bits & SU_PERKS)
 		MSG_WriteShort (msg, ent->v.perks);
@@ -1484,7 +1476,6 @@ void SV_RestartServer (void)
 	Load_Waypoint ();
 	Con_DPrintf ("Server restarted.\n");
 }
-
 
 
 //ZOMBIE AI THINGS BELOVE THIS!!!
