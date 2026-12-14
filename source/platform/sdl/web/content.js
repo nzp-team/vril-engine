@@ -31,7 +31,6 @@ async function contentResponse(url) {
     status.textContent = `Couldn't find ${url}, retrying (${retries + 1}/6)`;
     if (retries === 5)
       throw new Error(`${url}: HTTP ${response.status}.`);
-    await new Promise(resolve => setTimeout(resolve, 1000));
   }
 }
 
