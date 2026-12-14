@@ -19,10 +19,20 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA 02111-1307, USA.
 
 'use strict';
 
+let retries = 0;
 async function contentResponse(url) {
-  const response = await fetch(url, { cache: 'no-store' });
-  if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
-  return response;
+  if (typeof document === 'undefined') return; // not ready
+
+  for (let retries = 0; retries < 6; retries++) {
+    const response = await fetch(url, { cache: 'no-store' });
+    const status = document.querySelector("#status");
+    if (response.ok) return response;
+
+    status.textContent = `Couldn't find ${url}, retrying (${retries + 1}/6)`;
+    if (retries === 5)
+      throw new Error(`${url}: HTTP ${response.status}.`);
+    await new Promise(resolve => setTimeout(resolve, 1000));
+  }
 }
 
 async function contentHash(bytes) {
