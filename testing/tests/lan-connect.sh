@@ -18,6 +18,7 @@ WORKING_DIR="$4"
 
 case "${PLATFORM}" in
     linux|windows|psp|ctr|ps3|ps4) ;;
+    ps2|xbox|xbox360) source "${testing_dir_path}/setup/utils/lan-ethernet.sh" ;;
     *) print_info "LAN testing is unavailable for [${PLATFORM}]."; exit 0 ;;
 esac
 
@@ -27,16 +28,40 @@ logs="${WORKING_DIR}/fail/lan-connect"
 processes=()
 port=$((20000 + RANDOM % 30000))
 map=nzp_warehouse
+lan_peer_address=127.0.0.1
+lan_platform_address=127.0.0.1
+
+function stop_lan_test()
+{
+    stop_games
+    if [[ -n "${lan_interface:-}" ]]; then
+        stop_lan_ethernet
+    fi
+}
 
 function stop_games()
 {
-    local pid
+    local pid killer_pid
+
+    if (( ${#processes[@]} == 0 )); then
+        return
+    fi
+
     for pid in "${processes[@]}"; do
         kill -TERM -- "-${pid}" 2>/dev/null || true
     done
+    (
+        sleep 10
+        for pid in "${processes[@]}"; do
+            kill -KILL -- "-${pid}" 2>/dev/null || true
+        done
+    ) &
+    killer_pid=$!
     for pid in "${processes[@]}"; do
         wait "${pid}" 2>/dev/null || true
     done
+    kill "${killer_pid}" 2>/dev/null || true
+    wait "${killer_pid}" 2>/dev/null || true
     processes=()
 }
 
@@ -69,7 +94,7 @@ function wait_for_log()
 function launch_platform()
 {
     local mode="$1" host_port="$2" client_port="$3"
-    local args='-condebug -nosound -nocdaudio +sv_botcount 0'
+    local args='-condebug -nosound -nocdaudio +developer 1 +sv_botcount 0'
     local command
     local launcher=()
 
@@ -77,10 +102,22 @@ function launch_platform()
         args+=' -lm_2 -32depth -cpu333 -user_maps -nomp3 +r_detail 0 +r_loadq3models 0'
     fi
     if [[ "${mode}" == host ]]; then
-        printf '%s\n' "${args} -port ${host_port} -listen 4 +map ${map} +developer 1" > "${game}/setup.ini"
+        if [[ "${PLATFORM}" == xbox360 ]]; then
+            args+=' -dedicated 4'
+        else
+            args+=' -listen 4'
+        fi
+        printf '%s\n' "${args} -port ${host_port} +map ${map}" > "${game}/setup.ini"
     else
-        printf '%s -port %s +connect "127.0.0.1:%s" +developer 1\n' "${args}" "${client_port}" "${host_port}" > "${game}/setup.ini"
+        if [[ "${PLATFORM}" == xbox360 ]]; then
+            args+=' +vid_renderer headless'
+        fi
+        printf '%s -port %s +connect "%s:%s"\n' "${args}" "${client_port}" "${lan_peer_address}" "${host_port}" > "${game}/setup.ini"
     fi
+    case "${PLATFORM}" in
+        ps2) mcopy -o -i "${WORKING_DIR}/usb.img" "${game}/setup.ini" ::/APPS/NZPORTABLE/setup.ini || return 1 ;;
+        xbox360) mcopy -o -i "${xenon_work}/game.img" "${game}/setup.ini" ::/nzportable/setup.ini || return 1 ;;
+    esac
 
     case "${PLATFORM}" in
         linux)
@@ -91,7 +128,7 @@ function launch_platform()
                 SDL_AUDIODRIVER=dummy LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a wine "./${APP_BIN}")
             ;;
         *)
-            command=$(run_nzportable 0 "" "${MODE}")
+            command=$(run_nzportable 0 "" "${MODE}" lan) || return 1
             read -r -a launcher <<< "${command}"
             ;;
     esac
@@ -106,7 +143,7 @@ function launch_peer()
     if [[ "${mode}" == host ]]; then
         args+=(-port "${host_port}" -dedicated 4 +map "${map}")
     else
-        printf 'connect "127.0.0.1:%s"\n' "${host_port}" > "${peer}/nzp/lan-connect.cfg"
+        printf 'connect "%s:%s"\n' "${lan_platform_address}" "${host_port}" > "${peer}/nzp/lan-connect.cfg"
         args+=(-port "${client_port}" +exec lan-connect.cfg)
     fi
     start_game "${peer}" "${logs}/linux-${mode}.log" env SDL_AUDIODRIVER=dummy "${peer}/nzportable" "${args[@]}"
@@ -115,7 +152,7 @@ function launch_peer()
 function run_direction()
 {
     local host="$1" guest="$2" host_port="$3"
-    local host_dir guest_dir ready status=0
+    local host_dir guest_dir ready log failure=""
 
     rm -f "${peer}/nzp/condebug.log" "${game}/nzp/condebug.log"
     if [[ "${host}" == linux ]]; then
@@ -127,49 +164,70 @@ function run_direction()
         host_dir="${game}"
         guest_dir="${peer}"
         ready="CL_EstablishConnection: connected to local"
-        launch_platform host "${host_port}" "$((host_port + 1))"
+        if [[ "${PLATFORM}" == xbox360 ]]; then
+            ready="Server spawned."
+        fi
+        if ! launch_platform host "${host_port}" "$((host_port + 1))"; then
+            failure="Could not launch the ${PLATFORM} host."
+        fi
     fi
 
-    if wait_for_log "${host_dir}/nzp/condebug.log" "${ready}"; then
+    if [[ -z "${failure}" ]] && wait_for_log "${host_dir}/nzp/condebug.log" "${ready}"; then
         if [[ "${guest}" == linux ]]; then
             launch_peer client "${host_port}" "$((host_port + 1))"
-        else
-            launch_platform client "${host_port}" "$((host_port + 1))"
+        elif ! launch_platform client "${host_port}" "$((host_port + 1))"; then
+            failure="Could not launch the ${PLATFORM} client."
         fi
-        wait_for_log "${guest_dir}/nzp/condebug.log" "CL_SignonReply: 4" || status=1
-    else
-        status=1
+        if [[ -z "${failure}" ]] && ! wait_for_log "${guest_dir}/nzp/condebug.log" "CL_SignonReply: 4"; then
+            failure="${guest} did not complete sign-on to the ${host} host."
+        fi
+    elif [[ -z "${failure}" ]]; then
+        failure="${host} did not finish starting on UDP port ${host_port}."
     fi
 
     stop_games
     cp "${host_dir}/nzp/condebug.log" "${logs}/${host}-host-console.log" 2>/dev/null || true
     cp "${guest_dir}/nzp/condebug.log" "${logs}/${guest}-client-console.log" 2>/dev/null || true
-    if (( status == 0 )) && [[ -s "${logs}/${host}-host-console.log" && -s "${logs}/${guest}-client-console.log" ]] &&
+    if [[ -z "${failure}" && -s "${logs}/${host}-host-console.log" && -s "${logs}/${guest}-client-console.log" ]] &&
         ! grep -qE 'Host_Error|Sys_Error|brush models differ' \
         "${logs}/${host}-host-console.log" "${logs}/${guest}-client-console.log"; then
         echo "[PASS]: ${guest} joined the ${host} host."
         return 0
     fi
 
-    echo "- ${guest} did not complete sign-on to the ${host} host." >> "${WORKING_DIR}/fail/summary.md"
+    if [[ -z "${failure}" ]]; then
+        failure="${guest} joined the ${host} host, but the engine logs did not pass validation."
+    fi
+    printf '[ERROR]: %s\n' "${failure}" >&2
+    printf -- '- %s\n' "${failure}" >> "${WORKING_DIR}/fail/summary.md"
+    for log in "${logs}/${host}-host.log" "${logs}/${guest}-client.log"; do
+        if [[ -s "${log}" ]]; then
+            printf '\n%s\n' "${log##*/}" >&2
+            tail -n 12 "${log}" >&2
+        fi
+    done
     return 1
 }
 
 function run_lan_test()
 (
     local peer_binary="${VRIL_LINUX_PEER_BINARY:-}"
-    local asset failed=0
+    local asset assets="${game}/nzp" failed=0
 
     if [[ -z "${peer_binary}" && "${PLATFORM}" == linux ]]; then
         peer_binary="${game}/${APP_BIN}"
     fi
     [[ -f "${peer_binary}" ]] || print_error "Supply a matching Linux binary in VRIL_LINUX_PEER_BINARY." 1
-    [[ -f "${game}/nzp/maps/${map}.bsp" ]] || print_error "Map [${map}] is missing." 1
+    if [[ "${PLATFORM}" == ps2 ]]; then
+        assets="${WORKING_DIR}/nzportable/nzp"
+    fi
+    [[ -f "${assets}/maps/${map}.bsp" ]] || print_error "Map [${map}] is missing." 1
 
     mkdir -p "${peer}/nzp" "${logs}"
+    printf '## lan-connect\n\n' > "${WORKING_DIR}/fail/summary.md"
     cp "${peer_binary}" "${peer}/nzportable"
     chmod +x "${peer}/nzportable"
-    for asset in "${game}"/nzp/*; do
+    for asset in "${assets}"/*; do
         case "${asset##*/}" in
             data|default.cfg|nzp.rc) cp -a "${asset}" "${peer}/nzp/" ;;
             _cache|config.cfg|condebug.log|lan-connect.cfg|screenshots) ;;
@@ -177,11 +235,19 @@ function run_lan_test()
         esac
     done
 
-    trap stop_games EXIT
-    printf '## lan-connect\n\n' > "${WORKING_DIR}/fail/summary.md"
+    if [[ "${PLATFORM}" == ps4 ]]; then
+        enable_ps4_lan
+    fi
+
+    trap stop_lan_test EXIT
+    case "${PLATFORM}" in
+        ps2|xbox|xbox360) prepare_lan_ethernet "${PLATFORM}" "${logs}/dhcp.log" ;;
+    esac
+    if [[ "${PLATFORM}" == ps2 || "${PLATFORM}" == xbox360 ]]; then
+        enable_ethernet "${lan_interface}"
+    fi
     run_direction linux platform "${port}" || failed=1
     run_direction platform linux "$((port + 2))" || failed=1
-    trap - EXIT
 
     if (( failed )); then
         return 1

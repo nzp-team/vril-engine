@@ -83,7 +83,11 @@ function write_test_setup()
 
 function run_nzportable()
 {
-    echo "python3 ${testing_dir_path}/setup/utils/run-rpcs3.py run ${TIMEOUT} ${working_dir} ${EMULATOR_BIN}"
+    local network=""
+    if [[ "${4:-}" == lan ]]; then
+        network=" --lan"
+    fi
+    echo "python3 ${testing_dir_path}/setup/utils/run-rpcs3.py run ${TIMEOUT} ${working_dir} ${EMULATOR_BIN}${network}"
 }
 
 function capture_path()

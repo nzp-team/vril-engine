@@ -25,7 +25,11 @@ roms="$4"
 require_capture="${5:-1}"
 
 if [[ "${6:-}" != --display ]]; then
-    exec timeout --kill-after=10 "$((timeout_seconds + 90))" \
+    timeout_args=(--kill-after=10)
+    if [[ -n "${VRIL_XEMU_LAN_INTERFACE:-}" ]]; then
+        timeout_args+=(--foreground)
+    fi
+    exec timeout "${timeout_args[@]}" "$((timeout_seconds + 90))" \
         xvfb-run -a -e "${working_dir}/xvfb.log" -s '-screen 0 1280x960x24 -nolisten tcp' \
         bash "$0" "$timeout_seconds" "$working_dir" "$emulator" "$roms" "$require_capture" --display
 fi

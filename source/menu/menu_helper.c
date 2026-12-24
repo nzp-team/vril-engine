@@ -894,7 +894,7 @@ static void Menu_FitLobbyLabel (char *label, size_t size, const char *text, int 
 
 void Menu_DrawLobbyPlayers (int x, int y, int width, int bots)
 {
-	qboolean connected = cls.state == ca_connected && !cls.demoplayback && cl.scores;
+	qboolean connected = cls.state == ca_connected && !cls.demoplayback && cl.score_slots;
 	const char *name;
 #ifdef MENU_COOPERATIVE
 	const coop_room_info_t *room = NET_RoomInfo ();

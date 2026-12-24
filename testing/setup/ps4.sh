@@ -41,6 +41,16 @@ function begin_setup()
     cd "${testing_dir_path}"
 }
 
+function enable_ps4_lan()
+{
+    local config="${working_dir}/shadps4/user/config.json"
+
+    # shadPS4 moved this setting from General to Network.
+    jq '.General.connected_to_network = true | .Network.connected_to_network = true' \
+        "${config}" > "${config}.tmp"
+    mv "${config}.tmp" "${config}"
+}
+
 function write_test_setup()
 {
     printf '%s\n' "$(map_boot_arguments "$1" "${2:-1}") -nosound -nocdaudio" > "$(test_game_path)/setup.ini"

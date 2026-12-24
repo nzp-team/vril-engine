@@ -278,7 +278,7 @@ typedef struct
 
 // frag scoreboard
 	int			score_slots;
-	scoreboard_t	*scores;		// [cl.score_slots]
+	scoreboard_t	scores[MAX_SCOREBOARD];
 
 	qboolean 	equipment_open;
 	int 		equipment_highlight;

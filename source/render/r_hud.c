@@ -411,7 +411,7 @@ HUD_LayoutChat(int width)
         do {
             hud_chat_row_t *row = &hud_chat_rows[hud_chat_row_count++];
             int available = width - 4 * vid.scale;
-            int length = 0, space = 0;
+            size_t length = 0, space = 0;
 
             row->message_index = index;
             row->first = first;
@@ -2959,7 +2959,7 @@ HUD_PlayerMarkers(void)
     vec3_t forward, right, up;
     float horizontal, vertical;
     int i;
-    if (!cl.scores || !cl.worldmodel || !r_refdef.vrect.width || !r_refdef.vrect.height)
+    if (!cl.score_slots || !cl.worldmodel || !r_refdef.vrect.width || !r_refdef.vrect.height)
         return;
     AngleVectors(r_refdef.viewangles, forward, right, up);
     horizontal = tanf(r_refdef.fov_x * (float)M_PI / 360);
@@ -3007,7 +3007,7 @@ HUD_Spectator(void)
     char prev[] = " Previous    Next ";
     char left[32], right[32];
 
-    if (slot < 0 || slot >= cl.score_slots || !cl.scores)
+    if (slot < 0 || slot >= cl.score_slots)
         return;
 
     y = vid.height - 46 * scale;

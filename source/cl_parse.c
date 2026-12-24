@@ -360,7 +360,6 @@ void CL_ParseServerInfo (void)
 	cl.score_slots = MSG_ReadByte ();
 	if (cl.score_slots < cl.maxclients || cl.score_slots > MAX_SCOREBOARD)
 		Host_Error("Bad scoreboard slot count");
-	cl.scores = Hunk_AllocName (cl.score_slots*sizeof(*cl.scores), "scores");
 
 // parse gametype
 	cl.gametype = MSG_ReadByte ();
@@ -633,7 +632,7 @@ static void CL_ParseEntityUpdate (int num, int bits)
 		ent->msg_angles[0][2] = MSG_ReadAngle();
 	else
 		ent->msg_angles[0][2] = ent->baseline.angles[2];
-	if (num > 0 && num <= cl.score_slots && cl.scores)
+	if (num > 0 && num <= cl.score_slots)
 	{
 		scoreboard_t *score = &cl.scores[num - 1];
 

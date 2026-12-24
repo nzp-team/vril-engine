@@ -431,6 +431,11 @@ jobs:
         with:
           name: web-test-content
           path: /workspace/vril-test-artifact/content/nzp
+      - name: Install Ethernet LAN test tools
+        if: matrix.test == 'lan-connect' && (env.VRIL_PLATFORM == 'ps2' || env.VRIL_PLATFORM == 'xbox' || env.VRIL_PLATFORM == 'xbox360')
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends iproute2 dnsmasq-base
       - name: Prepare BIOS
         if: env.VRIL_PLATFORM == 'ps2'
         env:
@@ -650,7 +655,7 @@ jobs:
   Test-xbox:
     if: github.event_name == 'pull_request'
     name: Xbox ${{ matrix.test }} Pull Request Test
-    needs: [resolve-toolbox, discover-tests, Compile-xbox, prepare-toolbox-test-content]
+    needs: [resolve-toolbox, discover-tests, Compile-xbox, Compile-linux-x86_64, prepare-toolbox-test-content]
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     strategy:
@@ -658,12 +663,15 @@ jobs:
       matrix:
         test: ${{ fromJSON(needs.discover-tests.outputs.tests) }}
         mode: [""]
-    container: *test_container
+    container:
+      image: ${{ needs.resolve-toolbox.outputs.image }}
+      options: --shm-size=8192m ${{ matrix.test == 'lan-connect' && '--cap-add=NET_ADMIN' || '' }}
     defaults: *bash_defaults
     env:
       VRIL_PLATFORM: xbox
       VRIL_HOST_ARCH: x86_64
       VRIL_ARTIFACT: xbox-nzp-xbe
+      VRIL_LINUX_PEER: linux-x86_64-nzp-sdl
       VRIL_BINARY: default.xbe
       VRIL_REFERENCE: ''
       VRIL_TEST_TARGET: xbox
@@ -676,7 +684,7 @@ jobs:
   Test-xbox360:
     if: github.event_name == 'pull_request'
     name: Xbox 360 ${{ matrix.test }} Pull Request Test
-    needs: [resolve-toolbox, discover-tests, Compile-xbox360, prepare-toolbox-test-content]
+    needs: [resolve-toolbox, discover-tests, Compile-xbox360, Compile-linux-x86_64, prepare-toolbox-test-content]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
@@ -684,12 +692,15 @@ jobs:
       matrix:
         test: ${{ fromJSON(needs.discover-tests.outputs.tests) }}
         mode: [""]
-    container: *test_container
+    container:
+      image: ${{ needs.resolve-toolbox.outputs.image }}
+      options: --shm-size=8192m ${{ matrix.test == 'lan-connect' && '--cap-add=NET_ADMIN --device=/dev/net/tun' || '' }}
     defaults: *bash_defaults
     env:
       VRIL_PLATFORM: xbox360
       VRIL_HOST_ARCH: x86_64
       VRIL_ARTIFACT: xbox360-nzp-elf
+      VRIL_LINUX_PEER: linux-x86_64-nzp-sdl
       VRIL_BINARY: xenon.elf
       VRIL_REFERENCE: ''
       VRIL_TEST_TARGET: xbox360
@@ -701,19 +712,22 @@ jobs:
   Test-ps2:
     if: github.event_name == 'pull_request'
     name: PlayStation 2 ${{ matrix.test }} Pull Request Test
-    needs: [resolve-toolbox, discover-tests, Compile-ps2, prepare-toolbox-test-content]
+    needs: [resolve-toolbox, discover-tests, Compile-ps2, Compile-linux-x86_64, prepare-toolbox-test-content]
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
         test: ${{ fromJSON(needs.discover-tests.outputs.tests) }}
         mode: [""]
-    container: *test_container
+    container:
+      image: ${{ needs.resolve-toolbox.outputs.image }}
+      options: --shm-size=8192m ${{ matrix.test == 'lan-connect' && '--cap-add=NET_ADMIN' || '' }}
     defaults: *bash_defaults
     env:
       VRIL_PLATFORM: ps2
       VRIL_HOST_ARCH: x86_64
       VRIL_ARTIFACT: ps2-nzp-elf
+      VRIL_LINUX_PEER: linux-x86_64-nzp-sdl
       VRIL_BINARY: nzportable.elf
       VRIL_REFERENCE: ''
       VRIL_TEST_TARGET: ps2

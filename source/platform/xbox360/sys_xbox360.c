@@ -373,6 +373,8 @@ main(int argc, char ** argv)
     FILE * setup;
     size_t heap_size;
     char error[256];
+    int renderer;
+    qboolean headless;
     double previous;
 
     qboolean boot_initialized = Sys_TimebaseRunning();
@@ -397,7 +399,10 @@ main(int argc, char ** argv)
     if (!Startup_GetBaseDirectory(&startup, "uda:/nzportable", &basedir, error, sizeof(error)))
         Sys_Error("Startup: %s", error);
     COM_InitArgv(startup.argc, startup.argv);
-    if (!COM_CheckParm("-dedicated") && !TestHandler_ArgumentsAllowHeadless(startup.argc, startup.argv) && !X360_GraphicsInit())
+    renderer = Startup_FindArgument(&startup, "+vid_renderer");
+    headless = renderer && renderer + 1 < startup.argc
+      && !Q_strcasecmp(startup.argv[renderer + 1], "headless");
+    if (!COM_CheckParm("-dedicated") && !headless && !TestHandler_ArgumentsAllowHeadless(startup.argc, startup.argv) && !X360_GraphicsInit())
         Sys_Error("Xbox 360: %s", X360_GraphicsError());
     parms.membase = Startup_AllocateHeap(&startup, 192 * 1024 * 1024, &heap_size, error, sizeof(error));
     if (!parms.membase)
