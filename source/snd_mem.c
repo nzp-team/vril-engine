@@ -164,11 +164,11 @@ sfxcache_t *S_LoadSound (sfx_t *s)
 		}
 		free(cached.data);
 	}
-	data = length + 1 <= sizeof(stackbuf) ? stackbuf : malloc(length + 1);
+	data = (size_t)length < sizeof(stackbuf) ? stackbuf : malloc((size_t)length + 1);
 	if (data)
 	{
 		allocated = data != stackbuf;
-		if (fread(data, 1, length, file) != length) {
+		if (fread(data, 1, length, file) != (size_t)length) {
 			fclose(file);
 			if (allocated)
 				free(data);

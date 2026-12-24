@@ -77,6 +77,7 @@ def run(timeout, working, emulator, roms, require_capture):
             image.file.close()
 
     previous_log = read_output("nzp/condebug.log")
+    check_network = bool(interface)
     process = subprocess.Popen([emulator, "-config_path", str(config), "-qmp",
                                 "unix:" + str(endpoint) + ",server,nowait"])
     try:
@@ -103,6 +104,12 @@ def run(timeout, working, emulator, roms, require_capture):
                 continue
             if log:
                 (working / "nzportable/nzp/condebug.log").write_bytes(log)
+                if check_network:
+                    network = command("human-monitor-command", {"command-line": "info network"})
+                    print("xemu network:\n" + network, flush=True)
+                    if "type=pcap" not in network:
+                        raise RuntimeError("xemu did not attach the PCAP network backend")
+                    check_network = False
             if b"Host_Error" in log or b"Sys_Error" in log or b"Test suite failed:" in log:
                 raise RuntimeError(log[-4000:].decode(errors="replace"))
             if b"Test suite passed:" in log:

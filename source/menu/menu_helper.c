@@ -1146,7 +1146,7 @@ void Menu_OSK_Key (int key)
 	}
 
 	if (key == MENU_KEY_CONFIRM) {
-		if (max_len > strlen(osk_buffer)) {
+		if (max_len > (int)strlen(osk_buffer)) {
 			char *selected_line = osk_text[osk_pos_y];
 			char selected_char[2];
 
@@ -1175,7 +1175,7 @@ static int Menu_OSK_LineLength (const char *text, int width)
 	char line[sizeof(osk_buffer)];
 	int length;
 
-	for (length = 0; text[length] && length < sizeof(line) - 1; length++) {
+	for (length = 0; text[length] && length < (int)sizeof(line) - 1; length++) {
 		line[length] = text[length];
 		line[length + 1] = '\0';
 		if (getTextWidth(line, 1) > width)

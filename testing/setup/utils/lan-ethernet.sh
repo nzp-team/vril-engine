@@ -29,6 +29,10 @@ function prepare_lan_ethernet()
             ip link set "${lan_interface}x" up promisc on
             ;;
         xbox)
+            command -v ethtool >/dev/null || print_error "Xbox LAN tests require ethtool." 1
+            # xemu captures Ethernet frames before checksum offload is resolved.
+            ethtool -K "${lan_interface}" tx off ||
+                print_error "Could not disable transmit checksum offload for xemu." 1
             ip link set "${lan_interface}x" up
             export VRIL_XEMU_LAN_INTERFACE="${lan_interface}x"
             ;;
@@ -36,7 +40,7 @@ function prepare_lan_ethernet()
 
     dnsmasq --conf-file=/dev/null --no-daemon --port=0 --dhcp-authoritative --interface="${lan_interface}" --bind-interfaces \
         --dhcp-range="${lan_platform_address},${lan_platform_address},255.255.255.0,5m" \
-        --dhcp-option=3 --dhcp-option=6 --dhcp-leasefile="${WORKING_DIR}/lan.leases" \
+        --log-dhcp --dhcp-option=3 --dhcp-option=6 --dhcp-leasefile="${log%.log}.leases" \
         > "${log}" 2>&1 &
     lan_dhcp_pid=$!
     sleep 1
@@ -51,8 +55,10 @@ function stop_lan_ethernet()
     if [[ -n "${lan_dhcp_pid:-}" ]]; then
         kill "${lan_dhcp_pid}" 2>/dev/null || true
         wait "${lan_dhcp_pid}" 2>/dev/null || true
+        unset lan_dhcp_pid
     fi
     if [[ -n "${lan_interface:-}" ]]; then
         ip link del "${lan_interface}" 2>/dev/null || true
+        unset lan_interface
     fi
 }

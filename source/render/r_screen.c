@@ -236,7 +236,7 @@ SCR_CalcRefdef(void)
     }
     size /= 100.0f;
 
-    h = vid.height - sb_lines;
+    h = (int)vid.height - sb_lines;
 
     r_refdef.vrect.width = vid.width * size;
     if (r_refdef.vrect.width < 96) {
@@ -245,9 +245,9 @@ SCR_CalcRefdef(void)
     }
 
     r_refdef.vrect.height = vid.height * size;
-    if (r_refdef.vrect.height > vid.height - sb_lines)
-        r_refdef.vrect.height = vid.height - sb_lines;
-    if (r_refdef.vrect.height > vid.height)
+    if (r_refdef.vrect.height > h)
+        r_refdef.vrect.height = h;
+    if (r_refdef.vrect.height > (int)vid.height)
         r_refdef.vrect.height = vid.height;
     r_refdef.vrect.x = (vid.width - r_refdef.vrect.width) / 2;
     if (full)

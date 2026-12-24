@@ -68,28 +68,15 @@ function run_nzportable()
     local mode="$1"
     local comp="$2"
     local system="$3"
-    local network=""
 
     if [[ "${system}" == "" ]]; then
         system="slim"
     fi
 
-    if [[ "${4:-}" == lan ]]; then
-        cat > "${working_dir}/ppsspp-lan.ini" <<'CONFIG'
-[Network]
-EnableWlan = True
-EnableAdhocServer = False
-proAdhocServer = localhost
-PortOffset = 0
-EnableUPnP = False
-CONFIG
-        network="--appendconfig=${working_dir}/ppsspp-lan.ini"
-    fi
-
     if [[ "${mode}" == "1" ]]; then
         echo "${EMULATOR_BIN} --system=${system} --screenshot=${comp} --timeout=${TIMEOUT} -r ${working_dir}/nzportable/ ${working_dir}/nzportable/EBOOT.PBP"
     else
-        echo "${EMULATOR_BIN} --system=${system} --timeout=${TIMEOUT} ${network} -r ${working_dir}/nzportable/ ${working_dir}/nzportable/EBOOT.PBP"
+        echo "${EMULATOR_BIN} --system=${system} --timeout=${TIMEOUT} -r ${working_dir}/nzportable/ ${working_dir}/nzportable/EBOOT.PBP"
     fi
 }
 

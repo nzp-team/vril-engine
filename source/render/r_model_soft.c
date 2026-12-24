@@ -327,7 +327,7 @@ void * Mod_LoadAliasGroup (void * pin, int *pframeindex, int numv,
 
 	return ptemp;
 }
-void Mod_LoadAliasModel (model_t *mod, void *buffer)
+void Mod_LoadAliasModel (model_t *mod, void *buffer, int highmark)
 {
 	int					i;
 	mdl_t				*pmodel, *pinmodel;
@@ -538,6 +538,7 @@ void Mod_LoadAliasModel (model_t *mod, void *buffer)
 	end = Hunk_LowMark ();
 	total = end - start;
 	
+	Hunk_FreeToHighMark (highmark);
 	Cache_Alloc (&mod->cache, total, loadname);
 	if (!mod->cache.data)
 		return;

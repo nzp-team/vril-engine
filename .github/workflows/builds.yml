@@ -435,7 +435,11 @@ jobs:
         if: matrix.test == 'lan-connect' && (env.VRIL_PLATFORM == 'ps2' || env.VRIL_PLATFORM == 'xbox' || env.VRIL_PLATFORM == 'xbox360')
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends iproute2 dnsmasq-base
+          packages=(iproute2 dnsmasq-base)
+          if [ "$VRIL_PLATFORM" = xbox ]; then
+            packages+=(ethtool)
+          fi
+          apt-get install -y --no-install-recommends "${packages[@]}"
       - name: Prepare BIOS
         if: env.VRIL_PLATFORM == 'ps2'
         env:

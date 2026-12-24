@@ -356,7 +356,7 @@ static qboolean Room_OpenSocket (int port)
 
 qboolean NET_RoomOpen (void)
 {
-	int i;
+	size_t i;
 
 	NET_RoomClose ();
 	if (!Room_OpenSocket (net_hostport))
@@ -480,7 +480,7 @@ void NET_RoomReadLobby (void)
 	byte *data = (byte *)&info;
 	qboolean loading = MSG_ReadByte () != 0;
 	qboolean entering;
-	int i;
+	size_t i;
 
 	for (i = 0; i < sizeof(info); i++)
 		data[i] = MSG_ReadByte ();
@@ -776,15 +776,15 @@ static void Room_Read (double now)
 		size = room_driver->Read (room_socket, (byte *)&packet, sizeof(packet), &address);
 		if (size <= 0)
 			return;
-		if (size < offsetof(room_packet_t, title) || memcmp(packet.signature, room_signature, sizeof(packet.signature)))
+		if (size < (int)offsetof(room_packet_t, title) || memcmp(packet.signature, room_signature, sizeof(packet.signature)))
 			continue;
-		if (room_state == ROOM_SEARCH && packet.kind == ROOM_OFFER && size == sizeof(offer))
+		if (room_state == ROOM_SEARCH && packet.kind == ROOM_OFFER && size == (int)sizeof(offer))
 		{
 			memcpy (&offer, &packet, sizeof(offer));
 			Room_AddOffer (&offer.listing, &address);
 			continue;
 		}
-		if (size != sizeof(packet) && packet.kind != ROOM_QUERY && packet.kind != ROOM_LEAVE)
+		if (size != (int)sizeof(packet) && packet.kind != ROOM_QUERY && packet.kind != ROOM_LEAVE)
 			continue;
 
 		packet.title[sizeof(packet.title) - 1] = 0;

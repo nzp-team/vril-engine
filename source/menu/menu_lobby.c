@@ -43,7 +43,7 @@ char *Menu_GameModeName (int mode)
 {
     static char *names[] = {"CLASSIC", "GRIEF", "GUN GAME", "HARDCORE", "WILD WEST", "STICKS & STONES", "FEVER"};
 
-    if (mode < 0 || mode >= sizeof(names) / sizeof(names[0]))
+    if (mode < 0 || mode >= (int)(sizeof(names) / sizeof(names[0])))
         return "Unknown";
     return names[mode];
 }
@@ -52,7 +52,7 @@ char *Menu_DifficultyName (int difficulty)
 {
     static char *names[] = {"NORMAL", "EASY", "HARD", "NIGHTMARE"};
 
-    if (difficulty < 0 || difficulty >= sizeof(names) / sizeof(names[0]))
+    if (difficulty < 0 || difficulty >= (int)(sizeof(names) / sizeof(names[0])))
         return "Unknown";
     return names[difficulty];
 }

@@ -41,27 +41,28 @@ function stop_lan_test()
 
 function stop_games()
 {
-    local pid killer_pid
-
-    if (( ${#processes[@]} == 0 )); then
-        return
-    fi
+    local pid running deadline=$((SECONDS + 10))
 
     for pid in "${processes[@]}"; do
         kill -TERM -- "-${pid}" 2>/dev/null || true
     done
-    (
-        sleep 10
+    while (( SECONDS < deadline )); do
+        running=0
         for pid in "${processes[@]}"; do
-            kill -KILL -- "-${pid}" 2>/dev/null || true
+            if kill -0 -- "-${pid}" 2>/dev/null; then
+                running=1
+                break
+            fi
         done
-    ) &
-    killer_pid=$!
+        if (( !running )); then
+            break
+        fi
+        sleep 0.1
+    done
     for pid in "${processes[@]}"; do
+        kill -KILL -- "-${pid}" 2>/dev/null || true
         wait "${pid}" 2>/dev/null || true
     done
-    kill "${killer_pid}" 2>/dev/null || true
-    wait "${killer_pid}" 2>/dev/null || true
     processes=()
 }
 
@@ -152,15 +153,17 @@ function launch_peer()
 function run_direction()
 {
     local host="$1" guest="$2" host_port="$3"
-    local host_dir guest_dir ready log failure=""
+    local host_dir guest_dir ready log dhcp_log failure=""
 
     rm -f "${peer}/nzp/condebug.log" "${game}/nzp/condebug.log"
     if [[ "${host}" == linux ]]; then
+        dhcp_log="${logs}/dhcp.log"
         host_dir="${peer}"
         guest_dir="${game}"
         ready="Server spawned."
         launch_peer host "${host_port}" "$((host_port + 1))"
     else
+        dhcp_log="${logs}/dhcp-host.log"
         host_dir="${game}"
         guest_dir="${peer}"
         ready="CL_EstablishConnection: connected to local"
@@ -174,7 +177,13 @@ function run_direction()
 
     if [[ -z "${failure}" ]] && wait_for_log "${host_dir}/nzp/condebug.log" "${ready}"; then
         if [[ "${guest}" == linux ]]; then
-            launch_peer client "${host_port}" "$((host_port + 1))"
+            if [[ "${PLATFORM}" == xbox || "${PLATFORM}" == xbox360 ]] &&
+                ! python3 "${testing_dir_path}/setup/utils/lan-wait-udp.py" "${lan_platform_address}" "${host_port}" "${map}" 60; then
+                failure="${PLATFORM} loaded ${map} but did not answer on UDP port ${host_port}."
+                ip neigh show dev "${lan_interface}" >&2
+            else
+                launch_peer client "${host_port}" "$((host_port + 1))"
+            fi
         elif ! launch_platform client "${host_port}" "$((host_port + 1))"; then
             failure="Could not launch the ${PLATFORM} client."
         fi
@@ -200,7 +209,8 @@ function run_direction()
     fi
     printf '[ERROR]: %s\n' "${failure}" >&2
     printf -- '- %s\n' "${failure}" >> "${WORKING_DIR}/fail/summary.md"
-    for log in "${logs}/${host}-host.log" "${logs}/${guest}-client.log"; do
+    for log in "${logs}/${host}-host.log" "${logs}/${guest}-client.log" \
+        "${logs}/${host}-host-console.log" "${logs}/${guest}-client-console.log" "${dhcp_log}"; do
         if [[ -s "${log}" ]]; then
             printf '\n%s\n' "${log##*/}" >&2
             tail -n 12 "${log}" >&2
@@ -247,6 +257,11 @@ function run_lan_test()
         enable_ethernet "${lan_interface}"
     fi
     run_direction linux platform "${port}" || failed=1
+
+    if [[ "${PLATFORM}" == xbox || "${PLATFORM}" == xbox360 ]]; then
+        stop_lan_ethernet
+        prepare_lan_ethernet "${PLATFORM}" "${logs}/dhcp-host.log"
+    fi
     run_direction platform linux "$((port + 2))" || failed=1
 
     if (( failed )); then
