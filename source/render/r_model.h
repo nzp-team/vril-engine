@@ -130,6 +130,7 @@ static inline float *R_PolyUV(glpoly_t *poly, int vertex) { return poly->verts[v
 typedef struct msurface_s
 {
 	int			visframe;		// should be drawn when node is crossed
+	unsigned int	world_chainframe;
 
 	mplane_t	*plane;
 	int			flags;
@@ -451,6 +452,7 @@ typedef struct model_s
 	cache_user_t	cache;		// only access through Mod_Extradata
 
 	int 		bspversion; //Diabolickal HLBSP
+	unsigned short	submodel_crc;
 
 } model_t;
 

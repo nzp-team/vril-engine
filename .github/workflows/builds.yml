@@ -52,7 +52,8 @@ jobs:
           echo "Vril PR head: \`$PR_HEAD_SHA\`" >> "$GITHUB_STEP_SUMMARY"
           echo "Tested merge commit: \`$PR_MERGE_SHA\`" >> "$GITHUB_STEP_SUMMARY"
           tests=$(find testing/tests -maxdepth 1 -type f -name '*.sh' ! -name 'generate-source.sh' | sed -E 's@.*/([^/]+)\.sh$@\1@' | jq -Rsc 'split("\n") | map(select(length > 0)) | sort')
-          test "$tests" != '[]' && echo "tests=$tests" >> "$GITHUB_OUTPUT"
+          test "$tests" != '[]'
+          echo "tests=$tests" >> "$GITHUB_OUTPUT"
 
   Compile-linux-x86_64:
     if: &build_condition ${{ github.ref == 'refs/heads/main' || github.event_name == 'pull_request' }}
@@ -412,6 +413,12 @@ jobs:
         with:
           name: ${{ env.VRIL_ARTIFACT }}
           path: /workspace/vril-test-artifact
+      - name: Download Linux LAN Peer
+        if: matrix.test == 'lan-connect' && env.VRIL_LINUX_PEER != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ env.VRIL_LINUX_PEER }}
+          path: /workspace/vril-linux-peer
       - name: Download Test Content Overrides
         if: needs['prepare-toolbox-test-content'].outputs.has_overrides == 'true'
         uses: actions/download-artifact@v4
@@ -451,6 +458,9 @@ jobs:
           fi
           if [ -n "$VRIL_REFERENCE" ]; then
             arguments+=(--reference-platform "$VRIL_REFERENCE")
+          fi
+          if [ "$VRIL_TEST" = lan-connect ] && [ -n "$VRIL_LINUX_PEER" ]; then
+            export VRIL_LINUX_PEER_BINARY=/workspace/vril-linux-peer/nzportable
           fi
           /entrypoint.sh test-vril "${arguments[@]}"
       - name: Remove BIOS
@@ -516,7 +526,7 @@ jobs:
   Test-linux-x86:
     if: github.event_name == 'pull_request'
     name: Linux (x86) ${{ matrix.test }} Pull Request Test
-    needs: [resolve-toolbox, discover-tests, Compile-linux-x86, prepare-toolbox-test-content]
+    needs: [resolve-toolbox, discover-tests, Compile-linux-x86, Compile-linux-x86_64, prepare-toolbox-test-content]
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -529,6 +539,7 @@ jobs:
       VRIL_PLATFORM: linux
       VRIL_HOST_ARCH: x86_64
       VRIL_ARTIFACT: linux-x86-nzp-sdl
+      VRIL_LINUX_PEER: linux-x86_64-nzp-sdl
       VRIL_BINARY: nzportable
       VRIL_REFERENCE: ''
       VRIL_TEST_TARGET: linux-x86
@@ -564,7 +575,7 @@ jobs:
   Test-linux-armhf:
     if: github.event_name == 'pull_request'
     name: Linux (armhf) ${{ matrix.test }} Pull Request Test
-    needs: [resolve-toolbox, discover-tests, Compile-linux-armhf, prepare-toolbox-test-content]
+    needs: [resolve-toolbox, discover-tests, Compile-linux-armhf, Compile-linux-arm64, prepare-toolbox-test-content]
     runs-on: ubuntu-24.04-arm
     strategy:
       fail-fast: false
@@ -577,6 +588,7 @@ jobs:
       VRIL_PLATFORM: linux
       VRIL_HOST_ARCH: arm64
       VRIL_ARTIFACT: linux-armhf-nzp-sdl
+      VRIL_LINUX_PEER: linux-arm64-nzp-sdl
       VRIL_BINARY: nzportable
       VRIL_REFERENCE: ''
       VRIL_TEST_TARGET: linux-armhf
@@ -588,7 +600,7 @@ jobs:
   Test-windows-x86:
     if: github.event_name == 'pull_request'
     name: Windows (x86) ${{ matrix.test }} Pull Request Test
-    needs: [resolve-toolbox, discover-tests, Compile-windows-x86, prepare-toolbox-test-content]
+    needs: [resolve-toolbox, discover-tests, Compile-windows-x86, Compile-linux-x86_64, prepare-toolbox-test-content]
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -601,6 +613,7 @@ jobs:
       VRIL_PLATFORM: windows
       VRIL_HOST_ARCH: x86_64
       VRIL_ARTIFACT: windows-x86-nzp-sdl
+      VRIL_LINUX_PEER: linux-x86_64-nzp-sdl
       VRIL_BINARY: nzportable.exe
       VRIL_REFERENCE: linux
       VRIL_TEST_TARGET: windows-x86
@@ -612,7 +625,7 @@ jobs:
   Test-windows-x86_64:
     if: github.event_name == 'pull_request'
     name: Windows (x86_64) ${{ matrix.test }} Pull Request Test
-    needs: [resolve-toolbox, discover-tests, Compile-windows-x86_64, prepare-toolbox-test-content]
+    needs: [resolve-toolbox, discover-tests, Compile-windows-x86_64, Compile-linux-x86_64, prepare-toolbox-test-content]
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -625,6 +638,7 @@ jobs:
       VRIL_PLATFORM: windows
       VRIL_HOST_ARCH: x86_64
       VRIL_ARTIFACT: windows-x86_64-nzp-sdl
+      VRIL_LINUX_PEER: linux-x86_64-nzp-sdl
       VRIL_BINARY: nzportable.exe
       VRIL_REFERENCE: linux
       VRIL_TEST_TARGET: windows-x86_64
@@ -711,7 +725,7 @@ jobs:
   Test-psp:
     if: github.event_name == 'pull_request'
     name: PlayStation Portable ${{ matrix.mode }} ${{ matrix.test }} Pull Request Test
-    needs: [resolve-toolbox, discover-tests, Compile-psp, prepare-toolbox-test-content]
+    needs: [resolve-toolbox, discover-tests, Compile-psp, Compile-linux-x86_64, prepare-toolbox-test-content]
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -724,6 +738,7 @@ jobs:
       VRIL_PLATFORM: psp
       VRIL_HOST_ARCH: x86_64
       VRIL_ARTIFACT: psp-nzp-eboot
+      VRIL_LINUX_PEER: linux-x86_64-nzp-sdl
       VRIL_BINARY: EBOOT.PBP
       VRIL_REFERENCE: ''
       VRIL_TEST_TARGET: psp-${{ matrix.mode }}
@@ -735,7 +750,7 @@ jobs:
   Test-3ds:
     if: github.event_name == 'pull_request'
     name: Nintendo 3DS ${{ matrix.mode }} ${{ matrix.test }} Pull Request Test
-    needs: [resolve-toolbox, discover-tests, Compile-3ds, prepare-toolbox-test-content]
+    needs: [resolve-toolbox, discover-tests, Compile-3ds, Compile-linux-x86_64, prepare-toolbox-test-content]
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -748,6 +763,7 @@ jobs:
       VRIL_PLATFORM: ctr
       VRIL_HOST_ARCH: x86_64
       VRIL_ARTIFACT: ctr-nzp-3dsx
+      VRIL_LINUX_PEER: linux-x86_64-nzp-sdl
       VRIL_BINARY: nzportable.3dsx
       VRIL_REFERENCE: ''
       VRIL_TEST_TARGET: ctr-${{ matrix.mode }}
@@ -759,7 +775,7 @@ jobs:
   Test-ps3:
     if: github.event_name == 'pull_request'
     name: PlayStation 3 ${{ matrix.test }} Pull Request Test
-    needs: [resolve-toolbox, discover-tests, Compile-ps3, prepare-toolbox-test-content]
+    needs: [resolve-toolbox, discover-tests, Compile-ps3, Compile-linux-x86_64, prepare-toolbox-test-content]
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     strategy:
@@ -773,6 +789,7 @@ jobs:
       VRIL_PLATFORM: ps3
       VRIL_HOST_ARCH: x86_64
       VRIL_ARTIFACT: ps3-nzp-pkg
+      VRIL_LINUX_PEER: linux-x86_64-nzp-sdl
       VRIL_BINARY: nzportable.pkg
       VRIL_REFERENCE: ''
       VRIL_TEST_TARGET: ps3
@@ -784,7 +801,7 @@ jobs:
   Test-ps4:
     if: github.event_name == 'pull_request'
     name: PlayStation 4 ${{ matrix.test }} Pull Request Test
-    needs: [resolve-toolbox, discover-tests, Compile-ps4, prepare-toolbox-test-content]
+    needs: [resolve-toolbox, discover-tests, Compile-ps4, Compile-linux-x86_64, prepare-toolbox-test-content]
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     strategy:
@@ -798,6 +815,7 @@ jobs:
       VRIL_PLATFORM: ps4
       VRIL_HOST_ARCH: x86_64
       VRIL_ARTIFACT: ps4-nzp-pkg
+      VRIL_LINUX_PEER: linux-x86_64-nzp-sdl
       VRIL_BINARY: nzportable.pkg
       VRIL_REFERENCE: ''
       VRIL_TEST_TARGET: ps4

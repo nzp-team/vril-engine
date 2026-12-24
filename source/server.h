@@ -39,6 +39,8 @@ typedef struct
 	qboolean	active;				// false if only a net client
 
 	qboolean	paused;
+	qboolean	pause_allowed;
+	qboolean	gameover_requested;
 	qboolean	loadgame;			// handle connections specially
 
 	double		time;
@@ -78,6 +80,8 @@ typedef struct client_s
 {
 	qboolean		active;				// false = client is free
 	qboolean		spawned;			// false = don't send datagrams
+	qboolean		match_ready;
+	byte			platform;
 	qboolean		dropasap;			// has been told to go to another level
 	qboolean		privileged;			// can execute any host command
 	qboolean		sendsignon;			// only valid before spawned
@@ -93,6 +97,11 @@ typedef struct client_s
 	sizebuf_t		message;			// can be added to at any time,
 										// copied and clear once per frame
 	byte			msgbuf[MAX_MSGLEN];
+	qboolean		useprint_pending;
+	double			useprint_refresh_at;
+	int				useprint_index;
+	int				useprint_cost;
+	char			useprint_touch[256];
 	edict_t			*edict;				// EDICT_NUM(clientnum+1)
 	char			name[32];			// for printing to other people
 
@@ -102,14 +111,24 @@ typedef struct client_s
 // spawn parms are carried from level to level
 	float			spawn_parms[NUM_SPAWN_PARMS];
 
+	qboolean		fake;
+	qboolean		aimassist;
+	qboolean		was_zoomed;
+
+	unsigned short	viewdata_sequence;
+	unsigned short	viewdata_ack;
+	char			viewdata_weapon_name[64];
+	vec3_t			viewdata_ads_offset;
+
 // client known data for deltas
-	int				old_equipment_hud[MAX_PLAYER_EQUIPMENT];
-	int				old_points;
+	int				old_view_stats[MAX_CL_STATS];
+	int				sent_points[MAX_SCOREBOARD];
 	int				old_kills;
 	int				old_headshots;
 	int				old_downs;
 	int				old_revives;
 	int				old_ping;
+	int				old_playerstate;
 	double			next_scorestats_update;
 // joe, from ProQuake: allow clients to connect if they don't have the map
 	qboolean	nomap;
@@ -219,22 +238,32 @@ void SV_AddUpdates (void);
 void SV_ClientThink (void);
 void SV_AddClientToServer (struct qsocket_s	*ret);
 
+
+void SV_Chat(client_t *speaker, qboolean teamonly, const char *message);
 void SV_ClientPrintf (char *fmt, ...);
 void SV_BroadcastPrintf (char *fmt, ...);
 
+qboolean SV_CanPause (void);
+void SV_SetPaused (qboolean paused);
+void SV_UpdatePause (void);
+qboolean SV_MenuPaused (void);
 void SV_Physics (void);
 
 qboolean SV_CheckBottom (edict_t *ent);
 qboolean SV_movestep (edict_t *ent, vec3_t move, qboolean relink);
 
-void SV_WriteEquipmentStats(client_t *client, qboolean force);
-void SV_WriteClientdataToMessage (edict_t *ent, sizebuf_t *msg);
+void SV_WriteClientdataToMessage(client_t *client, edict_t *view, sizebuf_t *msg, qboolean force);
 
 void SV_MoveToGoal (void);
 void SV_MoveToOrigin (void);
 
+int SV_FreeClientSlot (void);
 void SV_CheckForNewClients (void);
 void SV_RunClients (void);
 void SV_SaveSpawnparms ();
 void SV_SpawnServer (char *server);
 void SV_RestartServer (void);
+
+// Server-controlled players occupy scoreboard/client slots without a socket.
+edict_t *SV_AddBot(char *name);
+void SV_RemoveBot(edict_t *ent);

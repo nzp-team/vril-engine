@@ -35,13 +35,11 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #endif
 
 extern cvar_t hostname;
-extern void Log (const char *format, ...);
 
 #define ADHOC_NET 29
 
 typedef struct sockaddr_adhoc
 {
-	char   len;
 	short family;
 	uint16_t port;
 	char mac[6];
@@ -49,19 +47,33 @@ typedef struct sockaddr_adhoc
 } sockaddr_adhoc;
 
 static int net_acceptsocket = -1;		// socket for fielding new connections
-static int net_controlsocket;
+static int net_controlsocket = -1;
 static int net_broadcastsocket = 0;
 static struct qsockaddr broadcastaddr;
+static qboolean socket_failed;
 
-#include "net_adhoc.h"
+static void AdHoc_SocketError (const char *operation, int result)
+{
+	if (!socket_failed)
+		Con_Printf ("Ad-Hoc: %s failed (%08X).\n", operation, (unsigned int)result);
+	socket_failed = true;
+}
+
+qboolean AdHoc_Healthy (void)
+{
+	struct qsockaddr addr;
+
+	return !socket_failed && net_controlsocket >= 0 && AdHoc_GetSocketAddr (net_controlsocket, &addr) == 0;
+}
 
 //=============================================================================
 
 int AdHoc_Init (void)
 {
-	Log("ADHoc_Init called...");
 	struct qsockaddr addr;
 	char *colon;
+
+	socket_failed = false;
 	
 	// if the quake hostname isn't set, set it to player nickname
 	if (!strcmp(hostname.string, "UNNAMED"))
@@ -77,21 +89,25 @@ int AdHoc_Init (void)
 	}
 
 	if ((net_controlsocket = AdHoc_OpenSocket (0)) == -1)
-		Sys_Error("AdHoc_Init: Unable to open control socket\n");
+		return -1;
 
 	((struct sockaddr_adhoc *)&broadcastaddr)->family = ADHOC_NET;
 	int i;
 	for(i=0; i<6; i++) ((struct sockaddr_adhoc *)&broadcastaddr)->mac[i] = 0xFF;
-	((struct sockaddr_adhoc *)&broadcastaddr)->port = sceNetHtons(net_hostport);
+	((struct sockaddr_adhoc *)&broadcastaddr)->port = net_hostport;
 
-	AdHoc_GetSocketAddr (net_controlsocket, &addr);
+	if (AdHoc_GetSocketAddr (net_controlsocket, &addr) < 0)
+	{
+		AdHoc_CloseSocket (net_controlsocket);
+		net_controlsocket = -1;
+		return -1;
+	}
 	strcpy(my_tcpip_address,  AdHoc_AddrToString (&addr));
 
 	colon = strrchr (my_tcpip_address, ':');
 	if (colon)
 		*colon = 0;
 	
-	AdHoc_Listen(1);
 	
 	Con_Printf("AdHoc Initialized as IP %s\n", my_tcpip_address);
 	tcpipAvailable = true;
@@ -103,18 +119,18 @@ int AdHoc_Init (void)
 
 void AdHoc_Shutdown (void)
 {
-	Log("AdHoc_Shutdown");
 	AdHoc_Listen (false);
 	AdHoc_CloseSocket (net_controlsocket);
+	net_controlsocket = -1;
 	sceNetAdhocctlTerm();
 	sceNetAdhocTerm();
+	tcpipAvailable = false;
 }
 
 //=============================================================================
 
 void AdHoc_Listen (qboolean state)
 {
-	Log("AdHoc_Listen");
 	// enable listening
 	if (state)
 	{
@@ -136,19 +152,23 @@ void AdHoc_Listen (qboolean state)
 
 int AdHoc_OpenSocket (int port)
 {
-	Log("AdHoc_OpenSocket(%ld)", port);
-	uint8_t mac[8];
-	sceNetAdhocctlGetEtherAddr((SceNetEtherAddr *)mac);
-	int rc = sceNetAdhocPdpCreate((SceNetEtherAddr *)mac, port, 0x2000, 0);
-	if(rc < 0) return -1;
-	return rc;
+	SceNetEtherAddr mac;
+	int result;
+
+	result = sceNetAdhocctlGetEtherAddr (&mac);
+	if (result >= 0)
+		result = sceNetAdhocPdpCreate (&mac, port, 0x8000, 0);
+	if (result >= 0)
+		return result;
+
+	AdHoc_SocketError ("opening a socket", result);
+	return -1;
 }
 
 //=============================================================================
 
 int AdHoc_CloseSocket (int socket)
 {
-	Log("AdHoc_CloseSocket");
 	if (socket == net_broadcastsocket)
 		net_broadcastsocket = 0;
 	return sceNetAdhocPdpDelete(socket, 0);
@@ -158,36 +178,34 @@ int AdHoc_CloseSocket (int socket)
 
 int AdHoc_Connect (int socket, struct qsockaddr *addr)
 {
-	Log("AdHoc_Connect");
 	return 0;
 }
 
 //=============================================================================
 
-static SceNetAdhocPdpStat gPdpStat;
-SceNetAdhocPdpStat *findPdpStat(int socket, SceNetAdhocPdpStat *pdpStat)
+static const SceNetAdhocPdpStat *AdHoc_FindPdpStat (int socket, const SceNetAdhocPdpStat *stat)
 {
-	if(socket == pdpStat->id) {
-		memcpy(&gPdpStat, pdpStat, sizeof(SceNetAdhocPdpStat));
-		return &gPdpStat;
-	}
-		if(pdpStat->next) return findPdpStat(socket, pdpStat->next);
-		return (SceNetAdhocPdpStat *)-1;
+	for (; stat; stat = stat->next)
+		if (stat->id == socket)
+			return stat;
+
+	return NULL;
 }
 
 int AdHoc_CheckNewConnections (void)
 {
-	Log("AdHoc_CheckNewConnections");
 	SceNetAdhocPdpStat pdpStat[20];
 	int len = sizeof(SceNetAdhocPdpStat) * 20;
 	
 	if (net_acceptsocket == -1) return -1;
 	
 	int err = sceNetAdhocGetPdpStat(&len, pdpStat);
-	if(err < 0) return -1;
+	if (err < 0 || !len)
+		return -1;
 	
-	SceNetAdhocPdpStat *tempPdp = findPdpStat(net_acceptsocket, pdpStat);
-	if (tempPdp < 0) return -1;
+	const SceNetAdhocPdpStat *tempPdp = AdHoc_FindPdpStat(net_acceptsocket, pdpStat);
+	if (!tempPdp)
+		return -1;
 	else if (tempPdp->rcv_sb_cc > 0) return net_acceptsocket;
 
 	return -1;
@@ -201,13 +219,17 @@ int AdHoc_Read (int socket, byte *buf, int len, struct qsockaddr *addr)
 	int datalength = len;
 	int ret;
 	
-	ret = sceNetAdhocPdpRecv(socket, (SceNetEtherAddr *)((sockaddr_adhoc *)addr)->mac, &port, buf, &datalength, 0, 1);
-	Log("AdHoc_Read returned %ld",ret);
+	memset (addr, 0, sizeof(*addr));
+	ret = sceNetAdhocPdpRecv(socket, (SceNetEtherAddr *)((sockaddr_adhoc *)addr)->mac, &port, buf, &datalength, 0, SCE_NET_ADHOC_F_NONBLOCK);
 	if (ret == SCE_ERROR_NET_ADHOC_WOULD_BLOCK)
 		return 0;
-	else if (ret < 0)
+	if (ret < 0)
+	{
+		AdHoc_SocketError ("receiving a packet", ret);
 		return -1;
+	}
 	
+	addr->sa_family = ADHOC_NET;
 	((sockaddr_adhoc *)addr)->port = port;
 	
 	return datalength;
@@ -217,7 +239,6 @@ int AdHoc_Read (int socket, byte *buf, int len, struct qsockaddr *addr)
 
 int AdHoc_MakeSocketBroadcastCapable (int socket)
 {
-	Log("AdHoc_MakeSocketBroadcastCapable");
 	net_broadcastsocket = socket;
 
 	return 0;
@@ -227,7 +248,6 @@ int AdHoc_MakeSocketBroadcastCapable (int socket)
 
 int AdHoc_Broadcast (int socket, byte *buf, int len)
 {
-	Log("AdHoc_Broadcast");
 	int ret;
 
 	if (socket != net_broadcastsocket)
@@ -251,25 +271,25 @@ int AdHoc_Write (int socket, byte *buf, int len, struct qsockaddr *addr)
 {
 	int ret;
 
-	ret = sceNetAdhocPdpSend(socket, (SceNetEtherAddr *)((sockaddr_adhoc *)addr)->mac, ((sockaddr_adhoc *)addr)->port, buf, len, 0, 1);
-	Log("AdHoc_Write returned %ld",ret);
+	ret = sceNetAdhocPdpSend(socket, (SceNetEtherAddr *)((sockaddr_adhoc *)addr)->mac, ((sockaddr_adhoc *)addr)->port, buf, len, 0, SCE_NET_ADHOC_F_NONBLOCK);
 	if (ret == SCE_ERROR_NET_ADHOC_WOULD_BLOCK)
 		return 0;
-	else if (ret < 0)
+	if (ret < 0)
+	{
+		AdHoc_SocketError ("sending a packet", ret);
 		return -1;
-	return ret;
+	}
+	return len;
 }
 
 //=============================================================================
 
 char *AdHoc_AddrToString (struct qsockaddr *addr)
 {
-	static char buffer[22];
-	int haddr;
+	static char buffer[24];
 
 	sceNetEtherNtostr((SceNetEtherAddr *)((sockaddr_adhoc *)addr)->mac, buffer, 22);
-	sprintf(buffer + strlen(buffer), ":%d", ((sockaddr_adhoc *)addr)->port);
-	Log("AdHoc_AddrToString returned %s",buffer);
+	snprintf (buffer + strlen(buffer), sizeof(buffer) - strlen(buffer), ":%u", ((sockaddr_adhoc *)addr)->port);
 	return buffer;
 }
 
@@ -277,11 +297,13 @@ char *AdHoc_AddrToString (struct qsockaddr *addr)
 
 int AdHoc_StringToAddr (char *string, struct qsockaddr *addr)
 {
-	Log("AdHoc_StringToAddr(%s)",string);
 	int ha1, ha2, ha3, ha4, ha5, ha6, hp;
 
 	int r = sscanf(string, "%x:%x:%x:%x:%x:%x:%d", &ha1, &ha2, &ha3, &ha4, &ha5, &ha6, &hp);
+	if (r < 6) return -1;
 	if (r < 7) hp = net_hostport;
+	if (hp <= 0 || hp > 65535) return -1;
+	memset (addr, 0, sizeof(*addr));
 	addr->sa_family = ADHOC_NET;
 	((struct sockaddr_adhoc *)addr)->mac[0] = ha1 & 0xFF;
 	((struct sockaddr_adhoc *)addr)->mac[1] = ha2 & 0xFF;
@@ -297,16 +319,18 @@ int AdHoc_StringToAddr (char *string, struct qsockaddr *addr)
 
 int AdHoc_GetSocketAddr (int socket, struct qsockaddr *addr)
 {
-	Log("AdHoc_GetSocketAddr");
 	SceNetAdhocPdpStat pdpStat[20];
 	int len = sizeof(SceNetAdhocPdpStat) * 20;
 
 	int err = sceNetAdhocGetPdpStat(&len, pdpStat);
-	if(err<0) return -1;
+	if (err < 0 || !len)
+		return -1;
 
-	SceNetAdhocPdpStat *tempPdp = findPdpStat(socket, pdpStat);
-	if(tempPdp < 0) return -1;
+	const SceNetAdhocPdpStat *tempPdp = AdHoc_FindPdpStat(socket, pdpStat);
+	if (!tempPdp)
+		return -1;
 
+	memset (addr, 0, sizeof(*addr));
 	memcpy(((struct sockaddr_adhoc *)addr)->mac, &tempPdp->laddr, 6);
 	((struct sockaddr_adhoc *)addr)->port = tempPdp->lport;
 	addr->sa_family = ADHOC_NET;
@@ -325,7 +349,6 @@ int AdHoc_GetNameFromAddr (struct qsockaddr *addr, char *name)
 
 int AdHoc_GetAddrFromName(char *name, struct qsockaddr *addr)
 {
-	Log("AdHoc_GetAddrFromName(%s)", name);
 	return AdHoc_StringToAddr(name, addr);
 }
 
@@ -336,7 +359,6 @@ int AdHoc_AddrCompare (struct qsockaddr *addr1, struct qsockaddr *addr2)
 	if (memcmp(((struct sockaddr_adhoc *)addr1)->mac, ((struct sockaddr_adhoc *)addr2)->mac, 6) != 0) return -1;
 	if (((struct sockaddr_adhoc *)addr1)->port != ((struct sockaddr_adhoc *)addr2)->port) return 1;
 	
-	Log("AdHoc_AddrCompare returned 0");
 	return 0;
 }
 
@@ -344,15 +366,13 @@ int AdHoc_AddrCompare (struct qsockaddr *addr1, struct qsockaddr *addr2)
 
 int AdHoc_GetSocketPort (struct qsockaddr *addr)
 {
-	Log("AdHoc_GetSocketPort");
-	return sceNetNtohs(((struct sockaddr_adhoc *)addr)->port);
+	return ((struct sockaddr_adhoc *)addr)->port;
 }
 
 
 int AdHoc_SetSocketPort (struct qsockaddr *addr, int port)
 {
-	Log("AdHoc_SetSocketPort");
-	((struct sockaddr_adhoc *)addr)->port = sceNetHtons(port);
+	((struct sockaddr_adhoc *)addr)->port = port;
 	return 0;
 }
 

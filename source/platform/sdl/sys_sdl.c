@@ -46,7 +46,7 @@ qboolean isDedicated;
 qboolean sdl_running = true;
 
 #ifdef __EMSCRIPTEN__
-extern char chat_buffer[32], key_lines[32][256];
+extern char chat_buffer[CHAT_TEXT_SIZE], key_lines[32][256];
 extern int edit_line, key_linepos;
 extern void Key_Message(int key);
 extern void Key_Console(int key);
@@ -415,6 +415,26 @@ static void SDL_MenuCoordinates(int window_x, int window_y, int *drawable_x, int
 	*drawable_y = window_height > 0 ? window_y * (int)vid.height / window_height : window_y;
 }
 
+#ifdef MENU_COOPERATIVE
+static qboolean sdl_name_text_input;
+
+void IN_BeginNameTextInput (void)
+{
+	if (SDL_HasScreenKeyboardSupport ()) {
+		sdl_name_text_input = true;
+		SDL_StartTextInput ();
+	}
+}
+
+void IN_EndNameTextInput (void)
+{
+	if (sdl_name_text_input) {
+		sdl_name_text_input = false;
+		SDL_StopTextInput ();
+	}
+}
+#endif
+
 void Sys_SendKeyEvents(void)
 {
 	SDL_Event event;
@@ -431,7 +451,17 @@ void Sys_SendKeyEvents(void)
 		int key;
 		switch (event.type) {
 		case SDL_QUIT: sdl_running = false; break;
+#ifdef MENU_COOPERATIVE
+		case SDL_TEXTINPUT:
+			if (sdl_name_text_input)
+				Menu_CoopNameText (event.text.text);
+			break;
+#endif
 		case SDL_KEYDOWN: case SDL_KEYUP:
+#ifdef MENU_COOPERATIVE
+			if (sdl_name_text_input && event.key.keysym.sym >= SDLK_SPACE && event.key.keysym.sym < SDLK_DELETE)
+				break;
+#endif
 			if (event.type == SDL_KEYDOWN) {
 				IN_SetActiveDevice(IN_DEVICE_KEYBOARD_MOUSE);
 				Menu_SetInputDevice(IN_DEVICE_KEYBOARD_MOUSE);

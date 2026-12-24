@@ -56,6 +56,7 @@ struct sockaddr_in
 
 #include "../../nzportable_def.h"
 #include "net_dgrm.h"
+#include "net_udp.h"
 
 extern cvar_t pq_password;
 
@@ -87,39 +88,6 @@ extern int m_state;
 qboolean m_return_onerror;
 char m_return_reason[32];
 extern cvar_t	*cvar_vars;
-
-// JPG - recognize ip:port
-void Strip_Port(char *ch)
-{
-	int occurrances = 0;
-	char *last_valid_ch = NULL;
-	while (ch) {
-		ch = strchr(ch, ':');
-		if (ch){
-			occurrances++;
-			last_valid_ch = ch;
-			ch++;
-		}
-	}
-	if ((occurrances == 1) || (occurrances == 6))
-	{
-		ch = last_valid_ch;
-		int old_port = net_hostport;
-
-		sscanf(ch + 1, "%d", &net_hostport);
-		if (proto_idx == 0) {
-			for (; ch[-1] == ' '; ch--);
-			*ch = 0;
-		}
-		if (net_hostport != old_port)
-			Con_Printf("Setting port to %d\n", net_hostport);
-	}
-	else //R00k if not specifying port then use default port
-	{
-		net_hostport = DEFAULTnet_hostport;
-		Con_Printf("Using port %d\n", net_hostport);
-	}
-}
 
 #ifdef DEBUG
 char *StrAddr (struct qsockaddr *addr)
@@ -409,15 +377,13 @@ int	Datagram_GetMessage (qsocket_t *sock)
 			continue;
 		}
 
-		length = BigLong(packetBuffer.length);
-		flags = length & (~NETFLAG_LENGTH_MASK);
-		length &= NETFLAG_LENGTH_MASK;
-
-		if (length > NET_DATAGRAMSIZE)
+		flags = BigLong(packetBuffer.length);
+		if ((flags & NETFLAG_LENGTH_MASK) != length)
 		{
-			Con_Printf("Invalid length\n");
-			return -1;
+			shortPacketCount++;
+			continue;
 		}
+		flags &= ~NETFLAG_LENGTH_MASK;
 
 		if (flags & NETFLAG_CTL)
 			continue;
@@ -504,6 +470,8 @@ int	Datagram_GetMessage (qsocket_t *sock)
 			sock->receiveSequence++;
 
 			length -= NET_HEADERSIZE;
+			if (length > NET_MAXMESSAGE - sock->receiveMessageLength)
+				return -1;
 
 			if (flags & NETFLAG_EOM)
 			{
@@ -827,37 +795,26 @@ JustDoIt:
 	SchedulePollProcedure(&test2PollProcedure, 0.05);
 }
 
-int first_boot = 1;
-
 int Datagram_Init (void)
 {
-	int i;
 	int csock;
 
 	myDriverLevel = net_driverlevel;
-	if (first_boot) Cmd_AddCommand ("net_stats", NET_Stats_f);
-
-	if (COM_CheckParm("-nolan"))
+	if (COM_CheckParm ("-nolan"))
 		return -1;
-	
-	i = proto_idx;
-	//for (i = 0; i < net_numlandrivers; i++)
-		{
-		csock = net_landrivers[i].Init ();
-		if (csock == -1) return 0;
-			//continue;
-		net_landrivers[i].initialized = true;
-		net_landrivers[i].controlSock = csock;
-		}
-	
-	if (first_boot) {
+
+	csock = net_landrivers[0].Init ();
+	if (csock == -1)
+		return -1;
+
+	net_landrivers[0].initialized = true;
+	net_landrivers[0].controlSock = csock;
+	Cmd_AddCommand ("net_stats", NET_Stats_f);
 #ifdef BAN_TEST
-		Cmd_AddCommand ("ban", NET_Ban_f);
+	Cmd_AddCommand ("ban", NET_Ban_f);
 #endif
-		Cmd_AddCommand ("test", Test_f);
-		Cmd_AddCommand ("test2", Test2_f);
-		first_boot = 0;
-	}
+	Cmd_AddCommand ("test", Test_f);
+	Cmd_AddCommand ("test2", Test2_f);
 
 	return 0;
 }
@@ -918,7 +875,7 @@ static qsocket_t *_Datagram_CheckNewConnections (void)
 	SZ_Clear(&net_message);
 
 	len = dfunc.Read (acceptsock, net_message.data, net_message.maxsize, &clientaddr);
-	if (len < sizeof(int))
+	if (len < NET_HEADERSIZE)
 		return NULL;
 	net_message.cursize = len;
 
@@ -1066,10 +1023,10 @@ static qsocket_t *_Datagram_CheckNewConnections (void)
 		if (s->driver != net_driverlevel)
 			continue;
 		ret = dfunc.AddrCompare(&clientaddr, &s->addr);
-		if (ret >= 0)
+		if (ret == 0)
 		{
-			// is this a duplicate connection reqeust?
-			if (ret == 0 && net_time - s->connecttime < 2.0)
+			// is this a duplicate connection request?
+			if (net_time - s->connecttime < 2.0)
 			{
 				// yes, so send a duplicate reply
 				SZ_Clear(&net_message);
@@ -1085,8 +1042,8 @@ static qsocket_t *_Datagram_CheckNewConnections (void)
 			}
 			// it's somebody coming back in from a crash/disconnect
 			// so close the old qsocket and let their retry get them back in
-			//NET_Close(s);
-			//return NULL;
+			NET_Close(s);
+			return NULL;
 		}
 	}
 
@@ -1107,24 +1064,16 @@ static qsocket_t *_Datagram_CheckNewConnections (void)
 		mod_flags = 0;
 
 	// allocate a QSocket
-	sock = NET_NewQSocket ();
+	sock = SV_FreeClientSlot () >= 0 ? NET_NewQSocket () : NULL;
 	if (sock == NULL)
 		return Datagram_Reject("Server is full.\n", acceptsock, &clientaddr);
 
 	// allocate a network socket
-	newsock = dfunc.OpenSocket(0);
+	newsock = UDP_OpenPeer (&clientaddr);
 	if (newsock == -1)
 	{
 		NET_FreeQSocket(sock);
-		return NULL;
-	}
-
-	// connect to the client
-	if (dfunc.Connect (newsock, &clientaddr) == -1)
-	{
-		dfunc.CloseSocket(newsock);
-		NET_FreeQSocket(sock);
-		return NULL;
+		return Datagram_Reject("Server is full.\n", acceptsock, &clientaddr);
 	}
 
 	// everything is allocated, just fill in the details	
@@ -1485,7 +1434,6 @@ qsocket_t *Datagram_Connect (char *host)
 {
 	qsocket_t *ret = NULL;
 
-	Strip_Port(host);
 	for (net_landriverlevel = 0; net_landriverlevel < net_numlandrivers; net_landriverlevel++)
 		if (net_landrivers[net_landriverlevel].initialized)
 			if ((ret = _Datagram_Connect (host)) != NULL)

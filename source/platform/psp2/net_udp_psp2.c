@@ -35,7 +35,6 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #endif
 
 extern cvar_t hostname;
-extern void Log (const char *format, ...);
 
 #define MAX_NAME 512
 struct hostent{
@@ -99,6 +98,7 @@ inline int convertSceNetSockaddr(struct SceNetSockaddr* src, struct sockaddr* ds
 
 inline int convertSockaddr(struct SceNetSockaddr* dst, const struct sockaddr* src){
 	if (dst == NULL || src == NULL) return -1;
+	dst->sa_len = sizeof(*dst);
 	dst->sa_family = src->sa_family;
 	memcpy(dst->sa_data,src->sa_data,14);
 	return 0;
@@ -110,16 +110,17 @@ inline int socket(int domain, int type, int protocol){
 
 inline int recvfrom(int sockfd, void* buf, long len, int flags, struct sockaddr* src_addr, unsigned int* addrlen){
 	struct SceNetSockaddr tmp;
-	int res = sceNetRecvfrom(sockfd, buf, len, flags, &tmp, addrlen);
-	if (src_addr != NULL) convertSceNetSockaddr(&tmp, src_addr);
+	int res = sceNetRecvfrom(sockfd, buf, len, flags, src_addr ? &tmp : NULL, src_addr ? addrlen : NULL);
+	if (res >= 0 && src_addr)
+		convertSceNetSockaddr(&tmp, src_addr);
 	return res;
 }
 
 inline int getsockname(int sockfd, struct sockaddr *addr, unsigned int *addrlen){
 	struct SceNetSockaddr tmp;
-	convertSockaddr(&tmp, addr);
 	int res = sceNetGetsockname(sockfd, &tmp, addrlen);
-	convertSceNetSockaddr(&tmp, addr);
+	if (res >= 0)
+		convertSceNetSockaddr(&tmp, addr);
 	return res;
 }
 
@@ -137,7 +138,7 @@ inline int setsockopt(int sockfd, int level, int optname, const void *optval, un
 	return sceNetSetsockopt(sockfd, level, optname, optval, optlen);
 }
 
-inline unsigned int sendto(int sockfd, const void *buf, unsigned int len, int flags, const struct sockaddr *dest_addr, unsigned int addrlen){
+inline int sendto(int sockfd, const void *buf, unsigned int len, int flags, const struct sockaddr *dest_addr, unsigned int addrlen){
 	struct SceNetSockaddr tmp;
 	convertSockaddr(&tmp, dest_addr);
 	return sceNetSendto(sockfd, buf, len, flags, &tmp, addrlen);
@@ -189,9 +190,6 @@ static void *net_memory = NULL;
 
 int UDP_Init (void)
 {
-	Log("UDP_Init called...");
-	struct hostent *local;
-	char	buff[15];
 	struct qsockaddr addr;
 	char *colon;
 	SceNetInitParam initparam;
@@ -221,8 +219,11 @@ int UDP_Init (void)
 	
 	// Getting IP address
 	SceNetCtlInfo info;
-	sceNetCtlInetGetInfo(SCE_NETCTL_INFO_GET_IP_ADDRESS, &info);
-	sceNetInetPton(SCE_NET_AF_INET, info.ip_address, &myAddr);
+	unsigned int netmask;
+
+	myAddr = 0;
+	if (sceNetCtlInetGetInfo(SCE_NETCTL_INFO_GET_IP_ADDRESS, &info) >= 0)
+		sceNetInetPton (SCE_NET_AF_INET, info.ip_address, &myAddr);
 	
 	// if the quake hostname isn't set, set it to player nickname
 	if (!strcmp(hostname.string, "UNNAMED"))
@@ -238,10 +239,12 @@ int UDP_Init (void)
 	}
 
 	if ((net_controlsocket = UDP_OpenSocket (0)) == -1)
-		Sys_Error("UDP_Init: Unable to open control socket\n");
+		return -1;
 
 	((struct sockaddr_in *)&broadcastaddr)->sin_family = AF_INET;
 	((struct sockaddr_in *)&broadcastaddr)->sin_addr.s_addr = INADDR_BROADCAST;
+	if (myAddr && sceNetCtlInetGetInfo(SCE_NETCTL_INFO_GET_NETMASK, &info) >= 0 && sceNetInetPton(SCE_NET_AF_INET, info.netmask, &netmask) == 1)
+		((struct sockaddr_in *)&broadcastaddr)->sin_addr.s_addr = myAddr | ~netmask;
 	((struct sockaddr_in *)&broadcastaddr)->sin_port = sceNetHtons(net_hostport);
 
 	UDP_GetSocketAddr (net_controlsocket, &addr);
@@ -261,8 +264,10 @@ int UDP_Init (void)
 
 void UDP_Shutdown (void)
 {
-	Log("UDP_Shutdown");
 	UDP_Listen (false);
+	UDP_CloseSocket (net_controlsocket);
+	net_controlsocket = -1;
+	tcpipAvailable = false;
 	UDP_CloseSocket (net_controlsocket);
 	//sceNetCtlTerm();
 	//sceNetTerm();
@@ -273,7 +278,6 @@ void UDP_Shutdown (void)
 
 void UDP_Listen (qboolean state)
 {
-	Log("UDP_Listen");
 	// enable listening
 	if (state)
 	{
@@ -295,7 +299,6 @@ void UDP_Listen (qboolean state)
 
 int UDP_OpenSocket (int port)
 {
-	Log("UDP_OpenSocket(%ld)",port);
 	int newsocket;
 	struct sockaddr_in address;
 	uint32_t _true = true;
@@ -303,14 +306,14 @@ int UDP_OpenSocket (int port)
 	if ((newsocket = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)) < 0)
 		return -1;
 
-	if (setsockopt(newsocket, SOL_SOCKET, SO_NBIO, (char *)&_true, sizeof(uint32_t)) == -1)
+	if (setsockopt(newsocket, SOL_SOCKET, SO_NBIO, &_true, sizeof(_true)) < 0)
 		goto ErrorReturn;
 
 	memset(&address, 0, sizeof(struct sockaddr_in)); // JPG 1.05 - fix by JDC
 	address.sin_family = AF_INET;
-	address.sin_addr.s_addr = myAddr;
+	address.sin_addr.s_addr = INADDR_ANY;
 	address.sin_port = sceNetHtons(port);
-	if( bind(newsocket, (void*)&address, sizeof(address)) == -1)
+	if (bind(newsocket, (struct sockaddr *)&address, sizeof(address)) < 0)
 		goto ErrorReturn;
 
 	return newsocket;
@@ -324,7 +327,6 @@ ErrorReturn:
 
 int UDP_CloseSocket (int socket)
 {
-	Log("UDP_CloseSocket");
 	if (socket == net_broadcastsocket)
 		net_broadcastsocket = 0;
 	return close(socket);
@@ -382,7 +384,6 @@ static int PartialIPAddress (char *in, struct qsockaddr *hostaddr)
 	else
 		port = net_hostport;
 	
-	Log("PartialIPAddress(%s): port: %ld",in,port);
 	hostaddr->sa_family = SCE_NET_AF_INET;
 	((struct sockaddr_in *)hostaddr)->sin_port = sceNetHtons((short)port);
 	((struct sockaddr_in *)hostaddr)->sin_addr.s_addr = (myAddr & sceNetHtonl(mask)) | sceNetHtonl(addr);
@@ -393,7 +394,6 @@ static int PartialIPAddress (char *in, struct qsockaddr *hostaddr)
 
 int UDP_Connect (int socket, struct qsockaddr *addr)
 {
-	Log("UDP_Connect");
 	return 0;
 }
 
@@ -401,13 +401,12 @@ int UDP_Connect (int socket, struct qsockaddr *addr)
 
 int UDP_CheckNewConnections (void)
 {
-	Log("UDP_CheckNewConnections");
-	char buf[4096];
+	byte pending;
 	
 	if (net_acceptsocket == -1)
 		return -1;
 
-	if (recvfrom(net_acceptsocket, buf, sizeof(buf), MSG_PEEK, NULL, NULL) >= 0)
+	if (recvfrom(net_acceptsocket, &pending, sizeof(pending), MSG_PEEK, NULL, NULL) >= 0)
 		return net_acceptsocket;
 
 	return -1;
@@ -417,11 +416,10 @@ int UDP_CheckNewConnections (void)
 
 int UDP_Read (int socket, byte *buf, int len, struct qsockaddr *addr)
 {
-	int addrlen = sizeof (struct qsockaddr);
+	unsigned int addrlen = sizeof (struct qsockaddr);
 	int ret;
 	
 	ret = recvfrom(socket, buf, len, 0, (struct sockaddr *)addr, &addrlen);
-	Log("UDP_Read returned %ld",ret);
 	if (ret == SCE_NET_ERROR_EAGAIN || ret == SCE_NET_ERROR_ECONNREFUSED)
 		return 0;
 	else if (ret < 0)
@@ -434,7 +432,6 @@ int UDP_Read (int socket, byte *buf, int len, struct qsockaddr *addr)
 int UDP_MakeSocketBroadcastCapable (int socket)
 {
 	int				i = 1;
-	Log("UDP_MakeSocketBroadcastCapable");
 	// make this socket broadcast capable
 	if (setsockopt(socket, SOL_SOCKET, SO_BROADCAST, (char *)&i, sizeof(i)) < 0)
 		return -1;
@@ -447,7 +444,6 @@ int UDP_MakeSocketBroadcastCapable (int socket)
 
 int UDP_Broadcast (int socket, byte *buf, int len)
 {
-	Log("UDP_Broadcast");
 	int ret;
 
 	if (socket != net_broadcastsocket)
@@ -472,7 +468,6 @@ int UDP_Write (int socket, byte *buf, int len, struct qsockaddr *addr)
 	int ret;
 
 	ret = sendto(socket, buf, len, 0, (struct sockaddr *)addr, sizeof(struct qsockaddr));
-	Log("UDP_Write returned %ld",ret);
 	if (ret == SCE_NET_ERROR_EAGAIN)
 		return 0;
 	else if (ret < 0)
@@ -489,7 +484,6 @@ char *UDP_AddrToString (struct qsockaddr *addr)
 
 	haddr = sceNetNtohl(((struct sockaddr_in *)addr)->sin_addr.s_addr);
 	sprintf(buffer, "%d.%d.%d.%d:%d", (haddr >> 24) & 0xff, (haddr >> 16) & 0xff, (haddr >> 8) & 0xff, haddr & 0xff, sceNetNtohs(((struct sockaddr_in *)addr)->sin_port));
-	Log("UDP_AddrToString returned %s",buffer);
 	return buffer;
 }
 
@@ -497,7 +491,6 @@ char *UDP_AddrToString (struct qsockaddr *addr)
 
 int UDP_StringToAddr (char *string, struct qsockaddr *addr)
 {
-	Log("UDP_StringToAddr(%s)",string);
 	int ha1, ha2, ha3, ha4, hp;
 	int ipaddr;
 
@@ -514,13 +507,12 @@ int UDP_StringToAddr (char *string, struct qsockaddr *addr)
 
 int UDP_GetSocketAddr (int socket, struct qsockaddr *addr)
 {
-	Log("UDP_GetSocketAddr");
-	int addrlen = sizeof(struct qsockaddr);
+	unsigned int addrlen = sizeof(struct qsockaddr);
 	unsigned int a, tmp;
 
 	memset(addr, 0, sizeof(struct qsockaddr));
-	int ret = getsockname(socket, (struct sockaddr *)addr, &addrlen);
-	Log("getsockname returned %ld", ret);
+	if (getsockname(socket, (struct sockaddr *)addr, &addrlen) < 0)
+		return -1;
 	a = ((struct sockaddr_in *)addr)->sin_addr.s_addr;
 	sceNetInetPton(SCE_NET_AF_INET, "127.0.0.1", &tmp);
 	if (a == 0 || a == tmp)
@@ -541,7 +533,6 @@ int UDP_GetNameFromAddr (struct qsockaddr *addr, char *name)
 
 int UDP_GetAddrFromName(char *name, struct qsockaddr *addr)
 {
-	Log("UDP_GetAddrFromName(%s)",name);
 	struct hostent *hostentry;
 
 	if (name[0] >= '0' && name[0] <= '9')
@@ -563,21 +554,17 @@ int UDP_GetAddrFromName(char *name, struct qsockaddr *addr)
 int UDP_AddrCompare (struct qsockaddr *addr1, struct qsockaddr *addr2)
 {
 	if (addr1->sa_family != addr2->sa_family){
-		Log("UDP_AddrCompare returned -1 (1st case)");
 		return -1;
 	}
 	
 	if (((struct sockaddr_in *)addr1)->sin_addr.s_addr != ((struct sockaddr_in *)addr2)->sin_addr.s_addr){
-		Log("UDP_AddrCompare returned -1 (2nd case)");
 		return -1;
 	}
 	
 	if (((struct sockaddr_in *)addr1)->sin_port != ((struct sockaddr_in *)addr2)->sin_port){
-		Log("UDP_AddrCompare returned 1");
 		return 1;
 	}
 	
-	Log("UDP_AddrCompare returned 0");
 	return 0;
 }
 
@@ -585,14 +572,12 @@ int UDP_AddrCompare (struct qsockaddr *addr1, struct qsockaddr *addr2)
 
 int UDP_GetSocketPort (struct qsockaddr *addr)
 {
-	Log("UDP_GetSocketPort");
 	return sceNetNtohs(((struct sockaddr_in *)addr)->sin_port);
 }
 
 
 int UDP_SetSocketPort (struct qsockaddr *addr, int port)
 {
-	Log("UDP_SetSocketPort");
 	((struct sockaddr_in *)addr)->sin_port = sceNetHtons(port);
 	return 0;
 }

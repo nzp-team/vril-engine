@@ -394,6 +394,7 @@ void SV_ReadClientMove (usercmd_t *move)
 
 // read buttons
 	bits = MSG_ReadLong ();
+	host_client->aimassist = (bits & MOVE_OPTION_AIMASSIST) != 0;
 	host_client->edict->v.button0 = bits & 1;
 	host_client->edict->v.button2 = (bits & 2)>>1;
 	host_client->edict->v.button1 = (bits & 4)>>1;
@@ -532,6 +533,25 @@ nextmsg:
 //				Sys_Printf ("SV_ReadClientMessage: client disconnected\n");
 				return false;
 
+			case clc_platform:
+				host_client->platform = MSG_ReadByte ();
+				break;
+
+			case clc_matchready:
+				if (host_client->spawned)
+					host_client->match_ready = true;
+				break;
+
+			case clc_viewdata_ack:
+			{
+				unsigned short sequence;
+
+				sequence = (unsigned short)MSG_ReadShort ();
+				if (!msg_badread && sequence == host_client->viewdata_sequence)
+					host_client->viewdata_ack = sequence;
+				break;
+			}
+
 			case clc_move:
 				SV_ReadClientMove (&host_client->cmd);
 				break;
@@ -554,7 +574,7 @@ void SV_RunClients (void)
 
 	for (i=0, host_client = svs.clients ; i<svs.maxclients ; i++, host_client++)
 	{
-		if (!host_client->active)
+		if (!host_client->active || host_client->fake)
 			continue;
 
 		sv_player = host_client->edict;
@@ -573,7 +593,7 @@ void SV_RunClients (void)
 		}
 
 // always pause in single player if in console or menus
-		if (!sv.paused && (svs.maxclients > 1 || key_dest == key_game) )
+		if (!sv.paused && !SV_MenuPaused () && (svs.maxclients > 1 || key_dest == key_game))
 			SV_ClientThink ();
 	}
 }

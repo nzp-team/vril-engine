@@ -33,6 +33,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #endif	// BAN_TEST
 
 #include "../../nzportable_def.h"
+#include "../../coop_room.h"
 #include "net_dgrm.h"
 
 // these two macros are to make the code more readable
@@ -827,6 +828,8 @@ static qsocket_t *_Datagram_CheckNewConnections (void)
 	len = dfunc.Read (acceptsock, net_message.data, net_message.maxsize, &clientaddr);
 	if (len < sizeof(int))
 		return NULL;
+	if (NET_RoomAnswerQuery (&dfunc, acceptsock, net_message.data, len, &clientaddr))
+		return NULL;
 	net_message.cursize = len;
 
 	MSG_BeginReading ();
@@ -974,10 +977,10 @@ static qsocket_t *_Datagram_CheckNewConnections (void)
 		if (s->driver != net_driverlevel)
 			continue;
 		ret = dfunc.AddrCompare(&clientaddr, &s->addr);
-		if (ret >= 0)
+		if (ret == 0)
 		{
-			// is this a duplicate connection reqeust?
-			if (ret == 0 && net_time - s->connecttime < 2.0)
+			// is this a duplicate connection request?
+			if (net_time - s->connecttime < 2.0)
 			{
 				// yes, so send a duplicate reply
 				SZ_Clear(&net_message);
@@ -999,7 +1002,7 @@ static qsocket_t *_Datagram_CheckNewConnections (void)
 	}
 
 	// allocate a QSocket
-	sock = NET_NewQSocket ();
+	sock = SV_FreeClientSlot () >= 0 ? NET_NewQSocket () : NULL;
 	if (sock == NULL)
 	{
 		// no room; try to let him know
@@ -1125,8 +1128,8 @@ static void _Datagram_SearchForHosts (qboolean xmit)
 
 		// add it
 		hostCacheCount++;
-		Q_strcpy(hostcache[n].name, MSG_ReadString());
-		Q_strcpy(hostcache[n].map, MSG_ReadString());
+		snprintf (hostcache[n].name, sizeof(hostcache[n].name), "%s", MSG_ReadString ());
+		snprintf (hostcache[n].map, sizeof(hostcache[n].map), "%s", MSG_ReadString ());
 		hostcache[n].users = MSG_ReadByte();
 		hostcache[n].maxusers = MSG_ReadByte();
 		if (MSG_ReadByte() != NET_PROTOCOL_VERSION)

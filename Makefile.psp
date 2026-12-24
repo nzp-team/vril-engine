@@ -74,6 +74,7 @@ COMMON_OBJS = \
 	source/menu/menu_custommaps.o \
 	source/menu/menu_helper.o \
 	source/menu/menu_main.o \
+	source/coop_room.o \
 	source/menu/menu_stockmaps.o \
 	source/menu/menu_lobby.o \
 	source/menu/menu_gamesettings.o \

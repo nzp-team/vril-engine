@@ -23,6 +23,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 // on the same machine.
 
 #include "../nzportable_def.h"
+#include "../crc.h"
 
 #include "r_model_local.h"
 
@@ -693,6 +694,7 @@ void Mod_LoadSubmodels (lump_t *l)
 	count = l->filelen / sizeof(*in);
 	out = Hunk_AllocName ( count*sizeof(*out), loadname);	
 
+	loadmodel->submodel_crc = CRC_Block((const byte *)in, l->filelen);
 	loadmodel->submodels = out;
 	loadmodel->numsubmodels = count;
 

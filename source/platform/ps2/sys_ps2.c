@@ -58,7 +58,6 @@ static unsigned int sys_sound_opens;
 
 qboolean isDedicated = false;
 int tex_cache;
-unsigned char proto_idx;
 cvar_t vid_vsync = {"vid_vsync", "1", true};
 
 extern unsigned char iomanX_irx[];
@@ -637,7 +636,7 @@ int main(int argc, char **argv)
 	int i, heaparg, unit;
 	sys_ps2_storage_t storage;
 
-	ChangeThreadPriority(GetThreadId(), 0x40);
+	ChangeThreadPriority(GetThreadId(), PS2_GAME_PRIORITY);
 	init_scr();
 	ee_dbg_install(1);
 	for (i = 1; i <= 13; i++)
@@ -699,12 +698,11 @@ int main(int argc, char **argv)
 	parms.argv = com_argv;
 
 	Host_Init(&parms);
-	Cbuf_AddText("exec config.cfg\n");
 	oldtime = Sys_FloatTime();
 	while (1) {
 		newtime = Sys_FloatTime();
 		Host_Frame(newtime - oldtime);
-		RotateThreadReadyQueue(0x40);
+		RotateThreadReadyQueue(tcpipAvailable ? PS2_NETWORK_GAME_PRIORITY : PS2_GAME_PRIORITY);
 		oldtime = newtime;
 	}
 	return 0;

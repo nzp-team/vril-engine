@@ -21,6 +21,10 @@
 // screen.c -- master for refresh, status bar, console, chat, notify, etc
 
 #include "../nzportable_def.h"
+#include "../menu/menu_defs.h"
+#ifdef MENU_COOPERATIVE
+#include "../coop_room.h"
+#endif
 #include "r_fov.h"
 #include "r_alias_lerp.h"
 
@@ -875,6 +879,9 @@ SCR_DrawBrightness(void)
 void
 SCR_UpdateScreen(void)
 {
+    static int zoom_view;
+    float zoom_step;
+
     if (block_drawing)
         return;
 
@@ -899,9 +906,10 @@ SCR_UpdateScreen(void)
     //
     // determine size of refresh window
     //
-    SCR_UpdateZoom(&scr_zoom, scr_fov.value, scr_fov_viewmodel.value,
-        cl.stats[STAT_ZOOM], GetWeaponZoomAmount(), (float)host_frametime,
-        cls.state == ca_connected && cl.stats[STAT_HEALTH] > 0 && !cl.intermission);
+
+    zoom_step = zoom_view != cl.viewentity ? 1.0f : (float)host_frametime;
+    zoom_view = cl.viewentity;
+    SCR_UpdateZoom(&scr_zoom, scr_fov.value, scr_fov_viewmodel.value, cl.stats[STAT_ZOOM], GetWeaponZoomAmount(), zoom_step, cls.state == ca_connected && cl.stats[STAT_HEALTH] > 0 && !cl.intermission);
     scr_render_fov = SCR_BoundFov(SCR_BoundFov(scr_fov.value) - scr_zoom.world_zoom);
     scr_render_viewmodel_fov = scr_fov_viewmodel.value == 0.0f ? 0.0f :
         SCR_BoundFov(SCR_BoundFov(scr_fov_viewmodel.value) - scr_zoom.viewmodel_zoom);
@@ -925,17 +933,30 @@ SCR_UpdateScreen(void)
     //
     // do 3D refresh drawing, and then update the screen
     //
-    if (!LoadingScreen_IsWaiting()) {
+#ifdef MENU_COOPERATIVE
+    if (NET_RoomInLobby() && key_dest == key_menu) {
+        Draw_Set2D();
+        Menu_Draw();
+        Draw_Flush();
+        V_UpdatePalette();
+        SCR_DrawBrightness();
+        GL_EndRendering();
+        return;
+    }
+#endif
+
+    if (!LoadingScreen_IsWaiting() && !cl.match_loading) {
         SCR_SetUpToDrawConsole();
         V_RenderView();
     }
 
     Draw_Set2D();
 
-    if (!LoadingScreen_IsWaiting()) {
+    if (!LoadingScreen_IsWaiting() && !cl.match_loading) {
         // muff - to show FPS on screen
         SCR_DrawFPS();
         HUD_Draw();
+        HUD_Chat();
         SCR_DrawConsole();
         Menu_Draw();
 #ifdef PLATFORM_SUPPORTS_TOUCH
@@ -943,7 +964,7 @@ SCR_UpdateScreen(void)
 #endif
     }
 
-    if (scr_loadscreen.value) {
+    if (scr_loadscreen.value || cl.match_loading) {
         Menu_DrawLoadScreen();
     }
 

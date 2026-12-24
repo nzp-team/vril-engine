@@ -71,7 +71,8 @@ int UDP_Init (void)
 		return -1;
 	}
 
-	((struct sockaddr_in *)&broadcastaddr)->sin_family = AF_INET;
+	broadcastaddr.sa_len = sizeof(broadcastaddr);
+	broadcastaddr.sa_family = AF_INET;
 	((struct sockaddr_in *)&broadcastaddr)->sin_addr.s_addr = INADDR_BROADCAST;
 	((struct sockaddr_in *)&broadcastaddr)->sin_port = htons(net_hostport);
 
@@ -131,6 +132,8 @@ int UDP_OpenSocket (int port)
 	if ( fcntl(newsocket, F_SETFL, flags | O_NONBLOCK) == -1)
 		goto ErrorReturn;
 
+	memset (&address, 0, sizeof(address));
+	address.sin_len = sizeof(address);
 	address.sin_family = AF_INET;
 	address.sin_addr.s_addr = htonl(INADDR_ANY);
 	address.sin_port = htons(port);
@@ -208,6 +211,8 @@ static int PartialIPAddress (char *in, struct qsockaddr *hostaddr)
 	else
 		port = net_hostport;
 
+	memset (hostaddr, 0, sizeof(*hostaddr));
+	hostaddr->sa_len = sizeof(*hostaddr);
 	hostaddr->sa_family = AF_INET;
 	((struct sockaddr_in *)hostaddr)->sin_port = htons((short)port);
 	((struct sockaddr_in *)hostaddr)->sin_addr.s_addr = (myAddr & htonl(mask)) | htonl(addr);
@@ -225,14 +230,11 @@ int UDP_Connect (int socket, struct qsockaddr *addr)
 
 int UDP_CheckNewConnections (void)
 {
-	char buf[4096];
-	
-	if (net_acceptsocket == -1)
-		return -1;
+	byte data;
 
-	if (recvfrom(net_acceptsocket, buf, 4096, MSG_PEEK, NULL, NULL) > 0)
+	if (net_acceptsocket != -1 && recv (net_acceptsocket, &data, sizeof(data), MSG_PEEK) > 0)
 		return net_acceptsocket;
-		
+
 	return -1;
 }
 
@@ -316,6 +318,8 @@ int UDP_StringToAddr (char *string, struct qsockaddr *addr)
 	sscanf(string, "%d.%d.%d.%d:%d", &ha1, &ha2, &ha3, &ha4, &hp);
 	ipaddr = (ha1 << 24) | (ha2 << 16) | (ha3 << 8) | ha4;
 
+	memset (addr, 0, sizeof(*addr));
+	addr->sa_len = sizeof(*addr);
 	addr->sa_family = AF_INET;
 	((struct sockaddr_in *)addr)->sin_addr.s_addr = htonl(ipaddr);
 	((struct sockaddr_in *)addr)->sin_port = htons(hp);
@@ -368,6 +372,8 @@ int UDP_GetAddrFromName(char *name, struct qsockaddr *addr)
 	if (!hostentry)
 		return -1;
 
+	memset (addr, 0, sizeof(*addr));
+	addr->sa_len = sizeof(*addr);
 	addr->sa_family = AF_INET;
 	((struct sockaddr_in *)addr)->sin_port = htons(net_hostport);
 	((struct sockaddr_in *)addr)->sin_addr.s_addr = *(int *)hostentry->h_addr_list[0];

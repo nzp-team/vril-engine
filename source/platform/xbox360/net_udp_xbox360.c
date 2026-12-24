@@ -20,11 +20,12 @@
 #include "../../nzportable_def.h"
 #include "net_udp.h"
 #include <network/network.h>
+#include <pci/io.h>
 #include <lwip/udp.h>
 #include <lwip/dns.h>
 #include <lwip/inet.h>
 
-#define SOCKET_COUNT 8
+#define SOCKET_COUNT (MAX_SQUAD_PLAYERS + 3)
 #define PACKET_COUNT 16
 
 typedef struct {
@@ -120,13 +121,33 @@ UDP_CloseSocket(int handle)
     return 0;
 }
 
+static void
+X360_ConfigureEthernet(void)
+{
+    const unsigned int config = 0xd0138000;
+    const unsigned int registers = 0xea001400;
+    unsigned int command;
+
+    if (read32(config) != 0x580a1414 || read32(config + 0x10) & ~0xfu)
+        return;
+
+    // A direct ELF boot may leave the Ethernet BAR unassigned.
+    write32(config + 0x10, registers);
+    command = read32(config + 4) & 0xffff;
+    write32(config + 4, command | 6);
+    __asm__ volatile ("eieio" ::: "memory");
+}
+
 int
 UDP_Init(void)
 {
     if (COM_CheckParm("-noudp"))
         return -1;
     if (!network_ready) {
-        int result = network_init();
+        int result;
+
+        X360_ConfigureEthernet();
+        result = network_init();
 
         network_ready = result >= 0;
         if (result != NETWORK_INIT_SUCCESS)
@@ -144,8 +165,11 @@ UDP_Init(void)
 void
 UDP_Listen(qboolean enabled)
 {
-    if (enabled && accept_socket < 0)
+    if (enabled && accept_socket < 0) {
         accept_socket = UDP_OpenSocket(net_hostport);
+        if (accept_socket < 0)
+            Con_Printf("Could not open UDP port %d.\n", net_hostport);
+    }
     if (!enabled && accept_socket >= 0) {
         UDP_CloseSocket(accept_socket);
         accept_socket = -1;

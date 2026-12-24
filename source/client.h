@@ -55,6 +55,12 @@ typedef struct
 	int		downs;
 	int		revives;
 	int		ping;
+	int		playerstate;
+	vec3_t		marker_origin;
+	double		marker_until;
+	float		marker_height;
+	float		revive_wait;
+	double		revive_state_time;
 } scoreboard_t;
 
 typedef struct
@@ -175,6 +181,10 @@ typedef struct
 	int			perks;			// Perk icons.
 	int			progress_bar;
 	char		progress_label[64];
+	char		player_notice[64];
+	char		revive_notice[64];
+	double		player_notice_until;
+	double		revive_notice_until;
 	float	item_gettime[32];	// cl.time of aquiring item, for blinking
 	float		faceanimtime;	// use anim frame if cl.time < this
 
@@ -201,6 +211,8 @@ typedef struct
 	float		viewheight;
 	float		crouch;			// local amount for smoothing stepups
 
+	qboolean	match_loading;
+	qboolean	pause_allowed;
 	qboolean	paused;			// send over by server
 	qboolean	onground;
 	qboolean	inwater;
@@ -236,9 +248,19 @@ typedef struct
 	struct sfx_s		*sound_precache[MAX_SOUNDS];
 
 	char		levelname[40];	// for display on solo scoreboard
+	int			playerentity;	// local client, even while following a teammate
+	int			spectator_buttons;
+	vec3_t		spectator_angles;
+	float		maxspeed;
+	char		weapon_name[64];
+	vec3_t		ads_offset;
+	vec3_t		viewdata_ads_offset;
+	unsigned short	viewdata_sequence;
+	qboolean	viewdata_ack_pending;
+	vec3_t		flash_offset;
+	float		flash_size;
 	int			viewentity;		// cl_entitites[cl.viewentity] = player
 	int			maxclients;
-	int			protocol;
 	int			gametype;
 
 // refresh related state
@@ -255,7 +277,8 @@ typedef struct
 	int			cdtrack, looptrack;	// cd audio
 
 // frag scoreboard
-	scoreboard_t	*scores;		// [cl.maxclients]
+	int			score_slots;
+	scoreboard_t	*scores;		// [cl.score_slots]
 
 	qboolean 	equipment_open;
 	int 		equipment_highlight;
@@ -340,6 +363,8 @@ void	CL_DecayLights (void);
 void CL_Init (void);
 
 void CL_EstablishConnection (char *host);
+qboolean CL_TryConnect (char *host);
+qboolean CL_TryConnectAddress (char *address);
 void CL_Signon1 (void);
 void CL_Signon2 (void);
 void CL_Signon3 (void);
@@ -352,7 +377,7 @@ void CL_Disconnect (void);
 void CL_Disconnect_f (void);
 void CL_NextDemo (void);
 
-#define			MAX_VISEDICTS	256
+#define			MAX_VISEDICTS	MAX_EDICTS
 extern	int				cl_numvisedicts;
 extern	entity_t		*cl_visedicts[MAX_VISEDICTS];
 extern	int				cl_numstaticbrushmodels;
@@ -430,6 +455,8 @@ void CL_TimeDemo_f (void);
 // cl_parse.c
 //
 void CL_ParseServerMessage (void);
+void CL_ClearLoadingMessage (void);
+qboolean CL_TakeLoadingMessage (void);
 void CL_NewTranslation (int slot);
 
 //

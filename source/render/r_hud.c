@@ -37,6 +37,7 @@ static image_t bonfiresalepic;
 static image_t deathmachinepic;
 image_t x2pic;
 image_t revivepic;
+image_t revive_marker;
 image_t jugpic;
 image_t floppic;
 image_t staminpic;
@@ -161,6 +162,7 @@ extern cvar_t cl_colorblind;
 extern cvar_t cl_cinematic;
 extern cvar_t cl_crosshairdot;
 extern cvar_t cl_hitmarkers;
+extern cvar_t cl_chat_enabled;
 extern cvar_t scr_serverstopwatch;
 extern cvar_t scr_playerdebuginfo;
 extern cvar_t scr_playerdebuginfo_x;
@@ -175,6 +177,33 @@ static image_t hud_hitmarker;
 static double hud_hitmarker_time;
 static double hud_hitmarker_ignore_time;
 static int hud_hitmarker_type;
+
+#define HUD_CHAT_LINES        7
+#define HUD_CHAT_SECONDS      7
+#define HUD_CHAT_FADE_SECONDS 2
+
+typedef struct {
+    char     prefix[MAX_SCOREBOARDNAME + 10];
+    char     message[CHAT_TEXT_SIZE];
+    int      slot;
+    double   received_at;
+} hud_chat_message_t;
+
+typedef struct {
+    int      message_index;
+    qboolean first;
+    char     text[CHAT_TEXT_SIZE];
+} hud_chat_row_t;
+
+static hud_chat_message_t hud_chat[HUD_CHAT_LINES];
+static int hud_chat_head;
+static int hud_chat_count;
+
+static hud_chat_row_t hud_chat_rows[HUD_CHAT_LINES];
+static int hud_chat_row_count;
+static int hud_chat_width;
+static float hud_chat_scale;
+static qboolean hud_chat_dirty;
 
 static float
 HUD_SmoothStep(float value)
@@ -271,6 +300,194 @@ HUD_DrawCenterPrint(void)
             start++;
     } while (*start);
 } /* HUD_DrawCenterPrint */
+
+void
+HUD_SetPlayerNotice(int type, int duration, const char *name)
+{
+    const char *format;
+
+    switch (type) {
+        case PLAYERNOTICE_CLEAR_REVIVE:
+            cl.revive_notice_until = 0;
+            return;
+        case PLAYERNOTICE_REVIVING:
+            snprintf(cl.revive_notice, sizeof(cl.revive_notice), "Reviving %.31s", name);
+            cl.revive_notice_until = cl.time + duration;
+            return;
+        case PLAYERNOTICE_BEING_REVIVED:
+            snprintf(cl.revive_notice, sizeof(cl.revive_notice), "%.31s is reviving you", name);
+            cl.revive_notice_until = cl.time + duration;
+            return;
+        case PLAYERNOTICE_DOWNED:
+            format = "%.31s needs to be revived";
+            break;
+        case PLAYERNOTICE_GUNGAME_ADVANCE:
+            format = "%.31s reached a new tier!";
+            break;
+        case PLAYERNOTICE_GUNGAME_WIN:
+            format = "%.31s can Activate the Nuke!";
+            break;
+        default:
+            return;
+    }
+
+    snprintf(cl.player_notice, sizeof(cl.player_notice), format, name);
+    cl.player_notice_until = cl.time + duration;
+}
+
+static void
+HUD_DrawPlayerNotice(void)
+{
+    char *text;
+    int x;
+
+    if (cl.revive_notice_until > cl.time)
+        text = cl.revive_notice;
+    else if (cl.player_notice_until > cl.time)
+        text = cl.player_notice;
+    else
+        return;
+
+    x = (vid.width - getTextWidth(text, vid.scale)) / 2;
+    HUD_DrawTextBackdrop(x, vid.height / 2, text, 255, 255, 255, 255, vid.scale);
+}
+
+void
+HUD_ClearChat(void)
+{
+    hud_chat_head  = 0;
+    hud_chat_count = 0;
+    hud_chat_dirty = true;
+}
+
+void
+HUD_RegisterChat(int slot, qboolean team, const char *name, const char *message)
+{
+    hud_chat_message_t *entry;
+    const char *prefix;
+    int index;
+
+    index = (hud_chat_head + hud_chat_count) % HUD_CHAT_LINES;
+    if (hud_chat_count == HUD_CHAT_LINES)
+        hud_chat_head = (hud_chat_head + 1) % HUD_CHAT_LINES;
+    else
+        hud_chat_count++;
+
+    if (slot == 255)
+        prefix = "<%s> ";
+    else if (team)
+        prefix = "(team) %s: ";
+    else
+        prefix = "%s: ";
+
+    entry = &hud_chat[index];
+    entry->slot = slot;
+    snprintf(entry->prefix, sizeof(entry->prefix), prefix, name);
+    snprintf(entry->message, sizeof(entry->message), "%s", message);
+    entry->received_at = realtime;
+    hud_chat_dirty = true;
+
+    Con_SilentPrintf("%s%s\n", entry->prefix, entry->message);
+
+    if (cl_chat_enabled.value)
+        S_LocalSound("sounds/misc/talk2.wav");
+}
+
+static void
+HUD_LayoutChat(int width)
+{
+    int i;
+
+    hud_chat_row_count = 0;
+    hud_chat_width = width;
+    hud_chat_scale = vid.scale;
+    hud_chat_dirty = false;
+
+    for (i = hud_chat_count - 1; i >= 0 && hud_chat_row_count < HUD_CHAT_LINES; i--) {
+        int index = (hud_chat_head + i) % HUD_CHAT_LINES;
+        const char *text = hud_chat[index].message;
+        qboolean first = true;
+
+        do {
+            hud_chat_row_t *row = &hud_chat_rows[hud_chat_row_count++];
+            int available = width - 4 * vid.scale;
+            int length = 0, space = 0;
+
+            row->message_index = index;
+            row->first = first;
+            if (first)
+                available -= getTextWidth(hud_chat[index].prefix, vid.scale);
+
+            row->text[0] = 0;
+            while (length < sizeof(row->text) - 1 && text[length]) {
+                row->text[length] = text[length];
+                row->text[length + 1] = 0;
+                if (getTextWidth(row->text, vid.scale) > available)
+                    break;
+                if (text[length] == ' ')
+                    space = length;
+                length++;
+            }
+            if (text[length] && space)
+                length = space;
+            if (!length && *text)
+                length = 1;
+            row->text[length] = 0;
+            text += length;
+            while (*text == ' ')
+                text++;
+            first = false;
+        } while (*text && hud_chat_row_count < HUD_CHAT_LINES);
+    }
+}
+
+void
+HUD_Chat(void)
+{
+    int x, y, width, row_height, count, i;
+
+    if (!cl_chat_enabled.value || (key_dest != key_game && key_dest != key_message))
+        return;
+
+    while (hud_chat_count && realtime - hud_chat[hud_chat_head].received_at >= HUD_CHAT_SECONDS + HUD_CHAT_FADE_SECONDS) {
+        hud_chat_head = (hud_chat_head + 1) % HUD_CHAT_LINES;
+        hud_chat_count--;
+        hud_chat_dirty = true;
+    }
+    if (!hud_chat_count)
+        return;
+
+    x = 5 * vid.scale;
+    width = MIN(290 * vid.scale, vid.width - 10 * vid.scale);
+    row_height = 8 * vid.scale;
+
+    if (hud_chat_dirty || hud_chat_width != width || hud_chat_scale != vid.scale)
+        HUD_LayoutChat(width);
+
+    count = hud_chat_row_count;
+    y = vid.height - count * row_height - 4 * vid.scale;
+
+    for (i = 0; i < count; i++, y += row_height) {
+        hud_chat_row_t *row = &hud_chat_rows[i];
+        hud_chat_message_t *entry = &hud_chat[row->message_index];
+        double age = realtime - entry->received_at;
+        int text_x = x;
+        float opacity = CLAMP(0.0, (HUD_CHAT_SECONDS + HUD_CHAT_FADE_SECONDS - age) / HUD_CHAT_FADE_SECONDS, 1.0);
+        int top_pad = i == 0 ? 2 * vid.scale : 0;
+        int bottom_pad = i == count - 1 ? 2 * vid.scale : 0;
+
+        Draw_FillByColor(x - 2 * vid.scale, y - top_pad, width, row_height + top_pad + bottom_pad, 0, 0, 0, 166 * opacity);
+        if (row->first) {
+            int r = 255, g = 119, b = 102;
+
+            if (entry->slot != 255)
+                CL_PlayerColor(entry->slot, &r, &g, &b);
+            Draw_ColoredString(x, y, entry->prefix, r, g, b, 255 * opacity, vid.scale);
+            text_x += getTextWidth(entry->prefix, vid.scale);
+        }
+        Draw_ColoredString(text_x, y, row->text, 204, 204, 204, 255 * opacity, vid.scale);
+    }
+}
 
 #define HUD_USEPRINT_COUNT  256
 #define HUD_USEPRINT_LENGTH 256
@@ -552,10 +769,9 @@ HUD_ExpandUsePrint(const char * source, const char * button, const char * touch)
 } /* HUD_ExpandUsePrint */
 
 void
-HUD_UsePrint(int index, int cost)
+HUD_UsePrint(int index, int cost, const char *touch)
 {
     const char * button;
-    const char * touch = sv_player ? PR_GetString(sv_player->v.useprint_touch) : "";
 
     if (index < 0 || index >= HUD_USEPRINT_COUNT) {
         Con_Printf("Useprint index %i out of range\n", index);
@@ -872,6 +1088,7 @@ HUD_Init(void)
     deathmachinepic = HUD_LoadConfigImage("gfx/hud/default/powerups/death_machine");
 
     revivepic        = HUD_LoadConfigImage("gfx/hud/revive");
+    revive_marker    = HUD_LoadConfigImage("gfx/hud/revive_icon");
     jugpic           = HUD_LoadConfigImage("gfx/hud/jug");
     floppic          = HUD_LoadConfigImage("gfx/hud/flopper");
     staminpic        = HUD_LoadConfigImage("gfx/hud/stamin");
@@ -1162,7 +1379,7 @@ HUD_Sortpoints(void)
 
     // sort by points
     scoreboardlines = 0;
-    for (i = 0 ; i < cl.maxclients ; i++) {
+    for (i = 0 ; i < cl.score_slots ; i++) {
         if (cl.scores[i].name[0]) {
             pointsort[scoreboardlines] = i;
             scoreboardlines++;
@@ -1225,6 +1442,16 @@ HUD_GetPrettyMapName(void)
     return bsp_name;
 }
 
+static void
+HUD_FitScoreboardLabel(char *label, size_t size, const char *name, int width, float scale)
+{
+    size_t len;
+
+    snprintf(label, size, "%s", name);
+    for (len = strlen(label); len && getTextWidth(label, scale) > width; len--)
+        label[len - 1] = 0;
+}
+
 void
 HUD_EndScreen(void)
 {
@@ -1234,7 +1461,7 @@ HUD_EndScreen(void)
     int screen_width   = UI_Width();
     qboolean condensed = screen_width <= 320 * vid.scale + 0.5f;
     int panel_width    = (condensed ? 320 : 400) * vid.scale;
-    int panel_x;
+    int panel_x, label_x, label_width;
     int header_y      = 89 * vid.scale;
     int header_height = 10 * vid.scale;
     int header_gap    = 2 * vid.scale;
@@ -1254,6 +1481,8 @@ HUD_EndScreen(void)
     if (panel_width > screen_width)
         panel_width = screen_width;
     panel_x = UI_Offset() + (screen_width - panel_width) / 2;
+    label_x = panel_x + 3 * vid.scale;
+    label_width = vid.width / 2 + (stat_offsets[0] - stat_widths[0] / 2) * vid.scale - label_x - 4 * vid.scale;
 
     if (cl.stats[STAT_GAMEOVER] == GAMEOVER_DEATH ||
         (!cl.stats[STAT_GAMEOVER] && !scoreboard_held && !scoreboard_toggled)) {
@@ -1278,8 +1507,8 @@ HUD_EndScreen(void)
 
     // Scoreboard header
     HUD_ScoreboardPanel(panel_x, header_y, panel_width, header_height);
-    Draw_ColoredString(panel_x + 3 * vid.scale, header_y + 2 * vid.scale,
-      (char *) map_title, 255, 255, 255, 255, text_scale);
+    HUD_FitScoreboardLabel(text, sizeof(text), map_title, label_width, text_scale);
+    Draw_ColoredString(label_x, header_y + 2 * vid.scale, text, 255, 255, 255, 255, text_scale);
     for (column = 0; column < 5; column++) {
         int center = vid.width / 2 + stat_offsets[column] * vid.scale;
         Draw_ColoredString(center - getTextWidth((char *) headers[column], text_scale) / 2,
@@ -1288,7 +1517,7 @@ HUD_EndScreen(void)
     Draw_FillByColor(panel_x - vid.scale, header_y + header_height + header_gap - vid.scale,
       panel_width + 2 * vid.scale, vid.scale, 160, 160, 160, 255);
 
-    for (i = 0; i < scoreboardlines && i < 8; i++) {
+    for (i = 0; i < scoreboardlines && i < MAX_SQUAD_PLAYERS; i++) {
         int r, g, b;
         int row_y = header_y + header_height + header_gap + i * row_height;
         int values[5];
@@ -1310,8 +1539,8 @@ HUD_EndScreen(void)
         Draw_FillByColor(panel_x + panel_width, row_y, vid.scale,
           row_height, 160, 160, 160, 255);
 
-        Draw_ColoredString(panel_x + 3 * vid.scale, row_y + 2 * vid.scale,
-          score->name, r, g, b, 255, text_scale);
+        HUD_FitScoreboardLabel(text, sizeof(text), score->name, label_width, text_scale);
+        Draw_ColoredString(label_x, row_y + 2 * vid.scale, text, r, g, b, 255, text_scale);
         values[0] = score->points;
         values[1] = score->kills;
         values[2] = score->downs;
@@ -1402,6 +1631,9 @@ HUD_Points(void)
     }
 
     for (i = 0 ; i < l ; i++) {
+        qboolean local;
+        int background_x, score_width;
+
         k = pointsort[i];
         s = &cl.scores[k];
         if (!s->name[0])
@@ -1417,12 +1649,15 @@ HUD_Points(void)
         // draw background
 
         f = s->points;
-        Draw_StretchPic(x, y, k == cl.viewentity - 1 ? sb_moneyback : sb_moneyback_condensed, 64 * vid.scale,
-          16 * vid.scale);
+
+        local = k == cl.viewentity - 1;
+        background_x = x - (local ? 0 : 7 * vid.scale);
+        score_width = (local ? 64 : 48) * vid.scale;
+
+        Draw_StretchPic(background_x, y, local ? sb_moneyback : sb_moneyback_condensed, 64 * vid.scale, 16 * vid.scale);
         xplus = getTextWidth(va("%i", f), vid.scale);
         CL_PlayerColor(k, &r, &g, &b);
-        HUD_DrawTextBackdrop((((64 * vid.scale) - xplus) / 2) + x, y + (4 * vid.scale), va("%i", f), r, g, b, 255,
-          vid.scale);
+        HUD_DrawTextBackdrop((score_width - xplus) / 2 + x, y + (4 * vid.scale), va("%i", f), r, g, b, 255, vid.scale);
 
         if (hud_last_points_valid[k] && hud_last_points[k] != f)
             HUD_Parse_Point_Change(abs(f - hud_last_points[k]), f < hud_last_points[k], k, 0);
@@ -2621,15 +2856,15 @@ static void HUD_Equipment(void)
 void
 HUD_Weapon(void)
 {
-    static char last_weapon_name[32];
+    static char last_weapon_name[sizeof(cl.weapon_name)];
     static double weapon_name_time;
-    char str[32];
+    char str[sizeof(cl.weapon_name)];
     double remaining;
     int alpha;
     int x;
     int y = vid.height - (HUD_EQUIPMENT_BOTTOM_OFFSET + 12) * vid.scale;
 
-    strcpy(str, PR_GetString(sv_player->v.Weapon_Name));
+    snprintf(str, sizeof(str), "%s", cl.weapon_name);
     if (strcmp(str, last_weapon_name)) {
         Q_strncpyz(last_weapon_name, str, sizeof(last_weapon_name));
         weapon_name_time = Sys_FloatTime() + 3;
@@ -2688,13 +2923,143 @@ HUD_BettyPrompt(void)
  * HUD_PlayerName
  * ===============
  */
-void
-HUD_PlayerName(void)
+static void
+HUD_PlayerName(int slot, int x, int y)
+{
+    scoreboard_t *score = &cl.scores[slot];
+    int r, g, b, width;
+
+    width = getTextWidth(score->name, vid.scale);
+    CL_PlayerColor(slot, &r, &g, &b);
+    HUD_DrawTextBackdrop(x - width / 2, y, score->name, r, g, b, 255, vid.scale);
+}
+
+static void
+HUD_Revive(const scoreboard_t *score, int x, int y)
+{
+    int green, blue, size = 24 * vid.scale;
+    float elapsed;
+
+    if (!(score->playerstate & PLAYERSTATE_DOWNED) || revive_marker <= 0)
+        return;
+    if (score->playerstate & PLAYERSTATE_REVIVING) {
+        green = blue = 255;
+    } else {
+        // Pause the bleed-out tint while the player is being revived.
+        elapsed = score->revive_wait + (float)fmax(0, cl.time - score->revive_state_time);
+        green = (int)(255 * (1 - fminf(elapsed / 30, 1)));
+        blue = 0;
+    }
+    Draw_ColoredStretchPic(x - size / 2, y - size, revive_marker, size, size, 255, green, blue, 255);
+}
+
+static void
+HUD_PlayerMarkers(void)
+{
+    vec3_t forward, right, up;
+    float horizontal, vertical;
+    int i;
+    if (!cl.scores || !cl.worldmodel || !r_refdef.vrect.width || !r_refdef.vrect.height)
+        return;
+    AngleVectors(r_refdef.viewangles, forward, right, up);
+    horizontal = tanf(r_refdef.fov_x * (float)M_PI / 360);
+    vertical = tanf(r_refdef.fov_y * (float)M_PI / 360);
+    for (i = 0; i < cl.score_slots; i++) {
+        scoreboard_t *score = &cl.scores[i];
+        entity_t *ent;
+        vec3_t head, delta;
+        float depth, px, py;
+        int x, y;
+        if (!score->name[0] || (score->playerstate & PLAYERSTATE_SPECTATOR) || i + 1 == cl.viewentity || score->marker_until <= realtime)
+            continue;
+        ent = &cl_entities[i + 1];
+        if (ent->model && ent->msgtime == cl.mtime[0]) {
+            VectorCopy(ent->origin, head);
+        } else {
+            VectorCopy(score->marker_origin, head);
+        }
+        head[2] += score->marker_height;
+        VectorSubtract(head, r_refdef.vieworg, delta);
+        depth = DotProduct(delta, forward);
+        if (depth <= 0)
+            continue;
+        px = DotProduct(delta, right) / (depth * horizontal);
+        py = DotProduct(delta, up) / (depth * vertical);
+        if (fabsf(px) > 1.0f || fabsf(py) > 1.0f)
+            continue;
+        x = r_refdef.vrect.x + r_refdef.vrect.width * (1 + px) / 2;
+        y = r_refdef.vrect.y + r_refdef.vrect.height * (1 - py) / 2;
+        HUD_Revive(score, x, y);
+        HUD_PlayerName(i, x, y);
+    }
+}
+
+static void
+HUD_Spectator(void)
+{
+    int slot = cl.viewentity - 1;
+    int scale = vid.scale;
+    int x, y, width, left_width, right_width;
+    char *name;
+    int aim = K_MOUSE2, fire = K_MOUSE1;
+    int r, g, b;
+    char prefix[] = "Spectating ";
+    char prev[] = " Previous    Next ";
+    char left[32], right[32];
+
+    if (slot < 0 || slot >= cl.score_slots || !cl.scores)
+        return;
+
+    y = vid.height - 46 * scale;
+    if (IN_GetActiveDevice() == IN_DEVICE_TOUCH)
+        y = vid.height - 58 * vid.scale - 24 * scale;
+
+    name = cl.scores[slot].name;
+    width = getTextWidth(prefix, scale) + getTextWidth(name, scale);
+    x = (vid.width - width) / 2;
+    CL_PlayerColor(slot, &r, &g, &b);
+    HUD_DrawTextBackground(x, y, width, 255, scale);
+    Draw_ColoredString(x, y, prefix, 255, 255, 255, 255, scale);
+    Draw_ColoredString(x + getTextWidth(prefix, scale), y, name, r, g, b, 255, scale);
+
+    y += 13 * scale;
+    if (IN_GetActiveDevice() == IN_DEVICE_TOUCH) {
+        char hint[] = "Tap Use for next player";
+        HUD_DrawTextBackdrop((vid.width - getTextWidth(hint, scale)) / 2, y, hint, 255, 220, 0, 255, scale);
+        return;
+    }
+    if (IN_GetActiveDevice() == IN_DEVICE_GAMEPAD) {
+        aim = HUD_GetBoundKey("+aim") == K_LTRIGGER ? K_LTRIGGER : K_ZLTRIGGER;
+        fire = HUD_GetBoundKey("+attack") == K_RTRIGGER ? K_RTRIGGER : K_ZRTRIGGER;
+    }
+
+    snprintf(left, sizeof(left), "%s", HUD_UseKeyLabel(aim));
+    snprintf(right, sizeof(right), "%s", HUD_UseKeyLabel(fire));
+
+    left_width = HUD_KeyHasIcon(aim) ? 12 * scale : getTextWidth(left, scale);
+    right_width = HUD_KeyHasIcon(fire) ? 12 * scale : getTextWidth(right, scale);
+    width = left_width + getTextWidth(prev, scale) + right_width;
+    x = (vid.width - width) / 2;
+    HUD_DrawTextBackground(x, y, width, 255, scale);
+    if (HUD_KeyHasIcon(aim))
+        HUD_DrawKeyIcon(x, y - 2 * scale, aim, 12 * scale, 255);
+    else
+        Draw_ColoredString(x, y, left, 255, 220, 0, 255, scale);
+    Draw_ColoredString(x + left_width, y, prev, 255, 255, 255, 255, scale);
+    x += width - right_width;
+    if (HUD_KeyHasIcon(fire))
+        HUD_DrawKeyIcon(x, y - 2 * scale, fire, 12 * scale, 255);
+    else
+        Draw_ColoredString(x, y, right, 255, 220, 0, 255, scale);
+}
+
+static void
+HUD_LocalPlayerName(void)
 {
     int alpha = 255;
 
-    if (nameprint_time - sv.time < 1)
-        alpha = (int) ((nameprint_time - sv.time) * 255);
+    if (nameprint_time - cl.time < 1)
+        alpha = (int) ((nameprint_time - cl.time) * 255);
 
     Draw_ColoredString(70 * vid.scale, vid.height - (70 * vid.scale), player_name, 255, 255, 255, alpha, vid.scale);
 }
@@ -2785,11 +3150,11 @@ HUD_Hitmark(int type)
 {
     if (type == HITMARK_DEATH) {
         hud_hitmarker_type        = HITMARK_DEATH;
-        hud_hitmarker_time        = sv.time + 0.2;
-        hud_hitmarker_ignore_time = sv.time + 0.2;
-    } else if (hud_hitmarker_ignore_time <= sv.time) {
+        hud_hitmarker_time        = cl.time + 0.2;
+        hud_hitmarker_ignore_time = cl.time + 0.2;
+    } else if (hud_hitmarker_ignore_time <= cl.time) {
         hud_hitmarker_type = HITMARK_NORMAL;
-        hud_hitmarker_time = sv.time + 0.3;
+        hud_hitmarker_time = cl.time + 0.3;
     }
 }
 
@@ -2801,10 +3166,10 @@ HUD_DrawHitmark(void)
     int color;
     int size;
 
-    if (!cl_hitmarkers.value || hud_hitmarker_time <= sv.time)
+    if (!cl_hitmarkers.value || hud_hitmarker_time <= cl.time)
         return;
 
-    remaining = (float) (hud_hitmarker_time - sv.time);
+    remaining = (float) (hud_hitmarker_time - cl.time);
     if (hud_hitmarker_type == HITMARK_DEATH) {
         alpha = remaining * 5.0f;
         color = 191;
@@ -2983,7 +3348,8 @@ HUD_Crosshair(void)
     static int last_weapon = -1;
     static float opacity   = 255;
     int weapon = cl.stats[STAT_ACTIVEWEAPON];
-    int color  = sv_player && sv_player->v.facingenemy ? 0 : 255;
+    qboolean facing = cl.stats[STAT_FACINGENEMY];
+    int color = facing ? 0 : 255;
     int spread, pixel_spread, maxspread, thickness, length;
     int cx = vid.width / 2;
     int cy = vid.height / 2;
@@ -3005,7 +3371,7 @@ HUD_Crosshair(void)
         Draw_FillByColor(cx, 0, 1, vid.height, 255, 0, 0, 128);
         Draw_FillByColor(0, cy, vid.width, 1, 0, 255, 0, 128);
     }
-    if (crosshair_spread_time > sv.time && crosshair_spread_time) {
+    if (crosshair_spread_time > cl.time && crosshair_spread_time) {
         cur_spread += 10;
     } else {
         cur_spread -= 4;
@@ -3034,8 +3400,8 @@ HUD_Crosshair(void)
         if (moving && (int) crosshair.value == 1 && spread < maxspread)
             spread += (maxspread - spread) * 0.5f;
         if ((int) crosshair.value == 1 && spread > maxspread) spread = maxspread;
-        if (sv_player && sv_player->v.view_ofs[2] == 8) spread *= 0.80f;
-        else if (sv_player && sv_player->v.view_ofs[2] == -10) spread *= 0.65f;
+        if (cl.viewheight == 8) spread *= 0.80f;
+        else if (cl.viewheight == -10) spread *= 0.65f;
         crosshair_offset_step += (spread - crosshair_offset_step) * ((int) crosshair.value == 4 ? 0.05f : 0.5f);
         spread       = (int) crosshair_offset_step;
         pixel_spread = (int) (spread * vid.scale);
@@ -3063,7 +3429,7 @@ HUD_Crosshair(void)
 void
 HUD_GunGame(void)
 {
-    char weapon_id[64];
+    char weapon_id[sizeof(cl.weapon_name) + 24];
     char point_info[64];
 
     Draw_FillByColor(60 * vid.scale, 2 * vid.scale, vid.width - (120 * vid.scale), 28 * vid.scale, 0, 0, 0, 100);
@@ -3072,7 +3438,7 @@ HUD_GunGame(void)
         sprintf(weapon_id, "You've passed all weapons!");
         sprintf(point_info, "The Winner can choose to End the Game");
     } else {
-        sprintf(weapon_id, "%s [%d/32]", PR_GetString(sv_player->v.Weapon_Name), cl.stats[STAT_GUNGAME_IDX] + 1);
+        snprintf(weapon_id, sizeof(weapon_id), "%s [%d/32]", cl.weapon_name, cl.stats[STAT_GUNGAME_IDX] + 1);
         sprintf(point_info, "[%d] Score until next Weapon", cl.stats[STAT_GUNGAME_SCOREGOAL]);
     }
 
@@ -3158,7 +3524,7 @@ HUD_Draw(void)
 
     if (key_dest == key_menu_pause) {
         // Make sure we still draw the screen flash.
-        if (screenflash_duration > sv.time)
+        if (screenflash_duration > cl.time)
             HUD_Screenflash();
         return;
     }
@@ -3174,13 +3540,13 @@ HUD_Draw(void)
     }
 
     if (!cl.stats[STAT_GAMEOVER] && cl_cinematic.value) {
-        if (screenflash_duration > sv.time)
+        if (screenflash_duration > cl.time)
             HUD_Screenflash();
         return;
     }
 
     // We shouldn't draw anything during the game intro fade.
-    if (!cl.stats[STAT_GAMEOVER] && screenflash_color == SCREENFLASH_COLOR_BLACK && screenflash_duration > sv.time) {
+    if (!cl.stats[STAT_GAMEOVER] && screenflash_color == SCREENFLASH_COLOR_BLACK && screenflash_duration > cl.time) {
         HUD_Screenflash();
         return;
     }
@@ -3189,22 +3555,26 @@ HUD_Draw(void)
         HUD_EndScreen();
 
         // Make sure we still draw the screen flash.
-        if (screenflash_duration > sv.time)
+        if (screenflash_duration > cl.time)
             HUD_Screenflash();
 
         return;
     }
 
+    HUD_DrawPlayerNotice();
     HUD_Inventory(false, UI_Offset() + 6 * vid.scale, 8 * vid.scale, UI_Width() - 12 * vid.scale);
-    HUD_DrawHitmark();
+    if (cl.viewentity == cl.playerentity)
+        HUD_DrawHitmark();
 
     if (sv_gamemode.value == 3) {
+        if (cl.viewentity != cl.playerentity)
+            HUD_Spectator();
         HUD_Equipment();
         HUD_Blood();
         HUD_Points();
         HUD_Point_Change();
 
-        if (screenflash_duration > sv.time)
+        if (screenflash_duration > cl.time)
             HUD_Screenflash();
 
         return;
@@ -3219,18 +3589,21 @@ HUD_Draw(void)
         } else {
             HUD_EquipmentUseHint(60 * vid.scale, "impulse 34", va("to draw %s", name));
         }
-    } else if (bettyprompt_time > sv.time) {
+    } else if (bettyprompt_time > cl.time) {
         HUD_BettyPrompt();
     }
 
-    if (nameprint_time > sv.time)
-        HUD_PlayerName();
+    HUD_PlayerMarkers();
+    if (cl.viewentity == cl.playerentity && nameprint_time > cl.time)
+        HUD_LocalPlayerName();
 
     HUD_Blood();
     HUD_Crosshair();
+    if (cl.viewentity != cl.playerentity)
+        HUD_Spectator();
     if (cl.stats[STAT_ZOOM] == 2) {
         HUD_Equipment();
-        if (screenflash_duration > sv.time)
+        if (screenflash_duration > cl.time)
             HUD_Screenflash();
         return;
     }
@@ -3238,7 +3611,7 @@ HUD_Draw(void)
     HUD_Perks();
     HUD_Powerups();
     HUD_ProgressBar();
-    if (!cl.equipment_open)
+    if (!cl.equipment_open && cl.viewentity == cl.playerentity)
         HUD_DrawUsePrint();
     if (sys_testmode.value <= 0 &&
       (HUD_Change_time > Sys_FloatTime() || GetLowAmmo(cl.stats[STAT_ACTIVEWEAPON],
@@ -3252,7 +3625,7 @@ HUD_Draw(void)
     }
     HUD_Points();
     HUD_Point_Change();
-    if (hud_maxammo_endtime > sv.time)
+    if (hud_maxammo_endtime > cl.time)
         HUD_MaxAmmo();
 
     switch (current_gamemode) {
@@ -3264,6 +3637,6 @@ HUD_Draw(void)
     HUD_PlayerDebugInfo();
 
     // This should always come last!
-    if (screenflash_duration > sv.time)
+    if (screenflash_duration > cl.time)
         HUD_Screenflash();
 } /* HUD_Draw */

@@ -877,9 +877,9 @@ void DropRecoilKick (void)
 {
 	float	len;
 
-	if (crosshair_spread_time > sv.time)
+	if (crosshair_spread_time > cl.time)
 		return;
-	float decay_time = fminf((float)host_frametime, (float)(sv.time - crosshair_spread_time));
+	float decay_time = fminf((float)host_frametime, (float)(cl.time - crosshair_spread_time));
 	len = VectorNormalize (cl.gun_kick);
 
 	//Con_Printf ("len = %f\n",len);
@@ -892,6 +892,9 @@ void DropRecoilKick (void)
 vec3_t lastPunchAngle;
 void V_CalcRefdef (void)
 {
+	static int last_view;
+	qboolean switched;
+	vec3_t ADSOffset;
 	entity_t	*ent, *view, *view2;
 	int			i;
 	vec3_t		forward, right, up;
@@ -1000,6 +1003,13 @@ void V_CalcRefdef (void)
 	VectorCopy (cl.viewangles, view->angles);
 	//cl.oldviewangles = cl.viewangles;
 
+	switched = last_view != cl.viewentity;
+	last_view = cl.viewentity;
+	if (switched)
+	{
+		OldYawTheta = r_refdef.viewangles[YAW];
+		OldPitchTheta = -r_refdef.viewangles[PITCH];
+	}
 	CalcGunAngle ();
 
 	view->angles[PITCH] = view->angles[PITCH] - cl.gun_kick[PITCH];
@@ -1052,23 +1062,10 @@ void V_CalcRefdef (void)
 	//============================================================ Engine-Side Iron Sights ============================================================
 	AngleVectors (r_refdef.viewangles, temp_forward, temp_right, temp_up);
 
-	vec3_t ADSOffset;
-	if(cl.stats[STAT_ZOOM] == 1 || cl.stats[STAT_ZOOM] == 2)
-	{
-		ADSOffset[0] = sv_player->v.ADS_Offset[0];
-		ADSOffset[1] = sv_player->v.ADS_Offset[1];
-		ADSOffset[2] = sv_player->v.ADS_Offset[2];
-		
-		ADSOffset[0] = ADSOffset[0]/1000;
-		ADSOffset[1] = ADSOffset[1]/1000;
-		ADSOffset[2] = ADSOffset[2]/1000;
-	}
-	else
-	{
-		ADSOffset[0] = 0;
-		ADSOffset[1] = 0;
-		ADSOffset[2] = 0;
-	}
+	VectorScale(cl.ads_offset, 0.001f, ADSOffset);
+	if (switched)
+		VectorCopy(ADSOffset, cADSOfs);
+
 	//Side offset
 	cADSOfs [0] += (ADSOffset[0] - cADSOfs[0]) * 0.25f;
 	cADSOfs [1] += (ADSOffset[1] - cADSOfs[1]) * 0.25f;

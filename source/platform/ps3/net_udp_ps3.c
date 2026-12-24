@@ -33,6 +33,7 @@
 #include <sysmodule/sysmodule.h>
 #include <netinet/in.h>
 
+int closesocket(int socket);
 #endif
 
 #include <sys/fcntl.h>
@@ -198,11 +199,7 @@ UDP_OpenSocket(int port)
     return newsocket;
 
 ErrorReturn:
-    #if defined(_WIN32)
     closesocket(newsocket);
-    #else
-    netClose(newsocket);
-    #endif
     return -1;
 }
 
@@ -212,7 +209,7 @@ UDP_CloseSocket(int socket)
     if (socket == net_broadcastsocket)
         net_broadcastsocket = 0;
 
-    return netClose(socket);
+    return closesocket(socket);
 }
 
 static int

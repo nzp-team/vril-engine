@@ -144,6 +144,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #define	STAT_ROUNDS				11
 #define	STAT_ROUNDCHANGE		12
 #define STAT_POWERUP_ICONS       13
+#define STAT_FACINGENEMY         14
 #define	STAT_PRIGRENADES		15
 #define	STAT_WEAPON2			17
 #define	STAT_WEAPON2SKIN		18
@@ -157,6 +158,8 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #define STAT_EQUIPMENT_FIRST     26
 #define STAT_VIEWMODEL2_SPIN     30
 #define STAT_GAMEOVER           31
+
+#define PERK_DEADSHOT 64
 
 #define GAMEOVER_DEATH   1
 #define GAMEOVER_CAMERAS 2
@@ -263,6 +266,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 //===========================================
 
+#define MAX_SQUAD_PLAYERS 8
 #define	MAX_SCOREBOARD		16
 #define	MAX_SCOREBOARDNAME	32
 

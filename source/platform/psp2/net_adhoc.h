@@ -20,6 +20,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 // net_adhoc.h
 
 int  AdHoc_Init (void);
+qboolean AdHoc_Healthy (void);
 void AdHoc_Shutdown (void);
 void AdHoc_Listen (qboolean state);
 int  AdHoc_OpenSocket (int port);

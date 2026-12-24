@@ -805,6 +805,10 @@ Sends the entire command line over to the server
 */
 void Cmd_ForwardToServer (void)
 {
+	char *name;
+	char *args;
+	size_t length;
+
 	if (cls.state != ca_connected)
 	{
 		Con_Printf ("Can't \"%s\", not connected\n", Cmd_Argv(0));
@@ -814,16 +818,31 @@ void Cmd_ForwardToServer (void)
 	if (cls.demoplayback)
 		return;		// not really connected
 
-	MSG_WriteByte (&cls.message, clc_stringcmd);
-	if (strcasecmp(Cmd_Argv(0), "cmd") != 0)
+	if (!cl.pause_allowed && (!strcasecmp(Cmd_Argv(0), "pause") ||
+		(!strcasecmp(Cmd_Argv(0), "cmd") && !strcasecmp(Cmd_Argv(1), "pause"))))
 	{
-		SZ_Print (&cls.message, Cmd_Argv(0));
-		SZ_Print (&cls.message, " ");
+		Con_Printf ("Pause not allowed.\n");
+		return;
 	}
-	if (Cmd_Argc() > 1)
-		SZ_Print (&cls.message, Cmd_Args());
-	else
-		SZ_Print (&cls.message, "\n");
+
+	name = strcasecmp(Cmd_Argv(0), "cmd") ? Cmd_Argv(0) : NULL;
+	args = Cmd_Argc() > 1 ? Cmd_Args() : "\n";
+	length = 1 + strlen(args) + 1;
+	if (name)
+		length += strlen(name) + 1;
+	if (length > (size_t)(cls.message.maxsize - cls.message.cursize))
+	{
+		Con_Printf ("Cannot forward command: client message buffer is full.\n");
+		return;
+	}
+
+	MSG_WriteByte (&cls.message, clc_stringcmd);
+	if (name)
+	{
+		SZ_Write (&cls.message, name, strlen(name));
+		MSG_WriteByte (&cls.message, ' ');
+	}
+	SZ_Write (&cls.message, args, strlen(args) + 1);
 }
 
 

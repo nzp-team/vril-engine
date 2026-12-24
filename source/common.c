@@ -589,6 +589,23 @@ void MSG_WriteLong (sizebuf_t *sb, int c)
 	buf[3] = c>>24;
 }
 
+// Common HUD stats, including the -1 ammo sentinel, fit in one byte.
+void MSG_WriteCompactStat (sizebuf_t *sb, int value)
+{
+	if (value >= -1 && value <= 252)
+		MSG_WriteByte (sb, value + 1);
+	else if (value >= -32768 && value <= 32767)
+	{
+		MSG_WriteByte (sb, 254);
+		MSG_WriteShort (sb, value);
+	}
+	else
+	{
+		MSG_WriteByte (sb, 255);
+		MSG_WriteLong (sb, value);
+	}
+}
+
 void MSG_WriteFloat (sizebuf_t *sb, float f)
 {
 	union
@@ -626,7 +643,7 @@ void MSG_WriteAngle (sizebuf_t *sb, float f)
 void MSG_WritePreciseAngle(sizebuf_t *sb, float f)
 {
 
-	int val = (int) f * 65536 / 360;
+	int val = (int)(f * (65536.0f / 360.0f));
 	MSG_WriteShort(sb, val & 65535);
 
 }
@@ -712,6 +729,17 @@ int MSG_ReadLong (void)
 	msg_readcount += 4;
 
 	return c;
+}
+
+int MSG_ReadCompactStat (void)
+{
+	int value = MSG_ReadByte ();
+
+	if (value == 254)
+		return MSG_ReadShort ();
+	if (value == 255)
+		return MSG_ReadLong ();
+	return value < 0 ? -1 : value - 1;
 }
 
 float MSG_ReadFloat (void)

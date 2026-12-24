@@ -19,8 +19,10 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 */
 
 #include "nzportable_def.h"
-
-extern cvar_t	pausable;
+#include "menu/menu_defs.h"
+#ifdef MENU_COOPERATIVE
+#include "coop_room.h"
+#endif
 
 int	current_skill;
 
@@ -78,10 +80,15 @@ void Host_Status_f (void)
 		print ("ipx:     %s\n", my_ipx_address);
 	print ("map:     %s\n", sv.name);
 	print ("players: %i active (%i max)\n\n", net_activeconnections, svs.maxclients);
-	for (j=0, client = svs.clients ; j<svs.maxclients ; j++, client++)
+	for (j=0, client = svs.clients ; j<svs.maxclientslimit ; j++, client++)
 	{
 		if (!client->active)
 			continue;
+		if (client->fake)
+		{
+			print("#%2u %s (bot)\n", j + 1, client->name);
+			continue;
+		}
 		seconds = (int)(net_time - client->netconnection->connecttime);
 		minutes = seconds / 60;
 		if (minutes)
@@ -319,6 +326,41 @@ void Host_Changelevel_f (void)
 	SV_SpawnServer (level);
 }
 
+static void Host_EndMatch_f (void)
+{
+	if (cmd_source != src_command || !sv.active)
+		return;
+
+#ifdef MENU_COOPERATIVE
+	if (NET_RoomReturnToLobby ())
+		return;
+#endif
+
+	if (cls.state == ca_connected && svs.maxclients == 1 && Cmd_Argc () == 2 && !strcmp (Cmd_Argv (1), "manual"))
+	{
+		Menu_SoloReturnToLobby (sv.name);
+		return;
+	}
+
+	SV_RestartServer ();
+}
+
+static void Host_GameOver_f (void)
+{
+	if (cmd_source != src_command || !sv.active)
+		return;
+
+#ifdef MENU_COOPERATIVE
+	if (NET_RoomInLobby () || NET_RoomHoldGame ())
+		return;
+#endif
+
+	if (sv.paused)
+		SV_SetPaused (false);
+
+	sv.gameover_requested = true;
+}
+
 /*
 ==================
 Host_Restart_f
@@ -367,8 +409,9 @@ void Host_Connect_f (void)
 		CL_StopPlayback ();
 		CL_Disconnect ();
 	}
-	strcpy (name, Cmd_Argv(1));
+	Q_strncpyz (name, Cmd_Argv(1), sizeof(name));
 	CL_EstablishConnection (name);
+	key_dest = key_game;
 	Host_Reconnect_f ();
 }
 
@@ -725,69 +768,61 @@ void Host_Version_f (void)
 }
 
 
-void Host_Say(qboolean teamonly)
+void SV_Chat(client_t *speaker, qboolean teamonly, const char *message)
 {
 	client_t *client;
-	client_t *save;
-	int		j;
-	char	*p;
-	char text[64];
-	qboolean	fromServer = false;
+	const unsigned char *p;
+	char *name;
+	char text[CHAT_TEXT_SIZE];
+	int i, slot;
+	size_t written = 0;
 
-	if (cmd_source == src_command)
+	name = speaker ? speaker->name : hostname.string;
+	slot = speaker ? speaker - svs.clients : 255;
+
+	for (p = (const unsigned char *)message; *p && written < sizeof(text) - 1; p++)
 	{
-		if (cls.state == ca_dedicated)
-		{
-			fromServer = true;
-			teamonly = false;
-		}
-		else
-		{
-			Cmd_ForwardToServer ();
-			return;
-		}
+		if (*p >= ' ' && *p != 127)
+			text[written++] = *p;
 	}
-
-	if (Cmd_Argc () < 2)
+	text[written] = 0;
+	if (!written)
 		return;
 
-	save = host_client;
-
-	p = Cmd_Args();
-// remove quotes if present
-	if (*p == '"')
+	for (i = 0, client = svs.clients; i < svs.maxclients; i++, client++)
 	{
-		p++;
-		p[Q_strlen(p)-1] = 0;
-	}
-
-// turn on color set 1
-	if (!fromServer)
-		sprintf (text, "%c%s: ", 1, save->name);
-	else
-		sprintf (text, "%c<%s> ", 1, hostname.string);
-
-	j = sizeof(text) - 2 - Q_strlen(text);  // -2 for /n and null terminator
-	if (Q_strlen(p) > j)
-		p[j] = 0;
-
-	strcat (text, p);
-	strcat (text, "\n");
-
-	for (j = 0, client = svs.clients; j < svs.maxclients; j++, client++)
-	{
-		if (!client || !client->active || !client->spawned)
+		if (!client->active || !client->spawned || client->fake)
 			continue;
-		if (teamplay.value && teamonly && client->edict->v.team != save->edict->v.team)
+		if (teamonly && speaker && teamplay.value && client->edict->v.team != speaker->edict->v.team)
 			continue;
-		host_client = client;
-		SV_ClientPrintf("%s", text);
+		MSG_WriteByte(&client->message, svc_chat);
+		MSG_WriteByte(&client->message, slot);
+		MSG_WriteByte(&client->message, teamonly);
+		MSG_WriteString(&client->message, name);
+		MSG_WriteString(&client->message, text);
 	}
-	host_client = save;
-
-	Sys_Printf("%s", &text[1]);
+	Sys_Printf("%s: %s\n", name, text);
 }
 
+void Host_Say(qboolean teamonly)
+{
+	const char *args;
+	client_t *speaker;
+
+	if (cmd_source == src_command && cls.state != ca_dedicated)
+	{
+		Cmd_ForwardToServer();
+		return;
+	}
+	if (Cmd_Argc() < 2)
+		return;
+
+	args = Cmd_Args ();
+	if (*args == '"')
+		args = Cmd_Argv(1);
+	speaker = cmd_source == src_client ? host_client : NULL;
+	SV_Chat(speaker, speaker && teamonly, args);
+}
 
 void Host_Say_f(void)
 {
@@ -884,31 +919,20 @@ Host_Pause_f
 */
 void Host_Pause_f (void)
 {
-
 	if (cmd_source == src_command)
 	{
 		Cmd_ForwardToServer ();
 		return;
 	}
-	if (!pausable.value)
-		SV_ClientPrintf ("Pause not allowed.\n");
-	else
+
+	if (!SV_CanPause ())
 	{
-		sv.paused ^= 1;
-
-		if (sv.paused)
-		{
-			SV_BroadcastPrintf ("%s paused the game\n", PR_GetString(sv_player->v.netname));
-		}
-		else
-		{
-			SV_BroadcastPrintf ("%s unpaused the game\n",PR_GetString(sv_player->v.netname));
-		}
-
-	// send notification to all clients
-		MSG_WriteByte (&sv.reliable_datagram, svc_setpause);
-		MSG_WriteByte (&sv.reliable_datagram, sv.paused);
+		SV_ClientPrintf ("Pause not allowed.\n");
+		return;
 	}
+
+	SV_SetPaused (!sv.paused);
+	SV_BroadcastPrintf ("%s %s the game\n", PR_GetString(sv_player->v.netname), sv.paused ? "paused" : "unpaused");
 }
 
 //===========================================================================
@@ -1002,24 +1026,30 @@ void Host_Spawn_f (void)
 
 // send all current names, colors, and frag counts
 	SZ_Clear (&host_client->message);
+	host_client->useprint_pending = false;
 	PR_SendRegisteredUseprints (host_client);
+	PR_SendLimbState (host_client);
 	PR_SendHUDConfig (host_client);
 
 // send time of update
 	MSG_WriteByte (&host_client->message, svc_time);
 	MSG_WriteFloat (&host_client->message, sv.time);
 
-	for (i=0, client = svs.clients ; i<svs.maxclients ; i++, client++)
+	for (i=0, client = svs.clients ; i<svs.maxclientslimit ; i++, client++)
 	{
 		MSG_WriteByte (&host_client->message, svc_updatename);
 		MSG_WriteByte (&host_client->message, i);
 		MSG_WriteString (&host_client->message, client->name);
 		MSG_WriteByte (&host_client->message, svc_updatepoints);
 		MSG_WriteByte (&host_client->message, i);
-		MSG_WriteLong (&host_client->message, client->old_points);
+		host_client->sent_points[i] = client->active ? client->edict->v.points : 0;
+		MSG_WriteLong (&host_client->message, host_client->sent_points[i]);
 		MSG_WriteByte (&host_client->message, svc_updatekills);
 		MSG_WriteByte (&host_client->message, i);
 		MSG_WriteShort (&host_client->message, client->old_kills);
+		MSG_WriteByte (&host_client->message, svc_playerstate);
+		MSG_WriteByte (&host_client->message, i);
+		MSG_WriteByte (&host_client->message, client->old_playerstate);
 	}
 
 // send all current light styles
@@ -1042,8 +1072,7 @@ void Host_Spawn_f (void)
 		MSG_WriteAngle (&host_client->message, ent->v.angles[i] );
 	MSG_WriteAngle (&host_client->message, 0 );
 
-	SV_WriteEquipmentStats(host_client, true);
-	SV_WriteClientdataToMessage (sv_player, &host_client->message);
+	SV_WriteClientdataToMessage(host_client, sv_player, &host_client->message, true);
 
 	MSG_WriteByte (&host_client->message, svc_signonnum);
 	MSG_WriteByte (&host_client->message, 3);
@@ -1100,7 +1129,7 @@ void Host_Kick_f (void)
 	if (Cmd_Argc() > 2 && strcmp(Cmd_Argv(1), "#") == 0)
 	{
 		i = Q_atof(Cmd_Argv(2)) - 1;
-		if (i < 0 || i >= svs.maxclients)
+		if (i < 0 || i >= svs.maxclientslimit)
 			return;
 		if (!svs.clients[i].active)
 			return;
@@ -1109,7 +1138,7 @@ void Host_Kick_f (void)
 	}
 	else
 	{
-		for (i = 0, host_client = svs.clients; i < svs.maxclients; i++, host_client++)
+		for (i = 0, host_client = svs.clients; i < svs.maxclientslimit; i++, host_client++)
 		{
 			if (!host_client->active)
 				continue;
@@ -1118,8 +1147,14 @@ void Host_Kick_f (void)
 		}
 	}
 
-	if (i < svs.maxclients)
+	if (i < svs.maxclientslimit)
 	{
+		if (host_client->fake)
+		{
+			Con_Printf("Use bot_remove to remove squad bots.\n");
+			host_client = save;
+			return;
+		}
 		if (cmd_source == src_command)
 			if (cls.state == ca_dedicated)
 				who = "Console";
@@ -1411,6 +1446,8 @@ void Host_InitCommands (void)
 	Cmd_AddCommand ("fly", Host_Fly_f);
 	Cmd_AddCommand ("map", Host_Map_f);
 	Cmd_AddCommand ("restart", Host_Restart_f);
+	Cmd_AddCommand ("gameover", Host_GameOver_f);
+	Cmd_AddCommand ("end_match", Host_EndMatch_f);
 	Cmd_AddCommand ("changelevel", Host_Changelevel_f);
 
 	Cmd_AddCommand ("connect", Host_Connect_f);

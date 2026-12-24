@@ -65,7 +65,7 @@ static qboolean equipment_consumed[MAX_KEYS];
 static qboolean CL_EquipmentAvailable(void)
 {
 	int required = EQUIPMENT_SUPPORTED | EQUIPMENT_ALLOWED;
-	return key_dest == key_game && !cl.intermission && !cls.demoplayback &&
+	return cl.viewentity == cl.playerentity && key_dest == key_game && !cl.intermission && !cls.demoplayback &&
 		cl.stats[STAT_HEALTH] > 0 && CL_EquipmentSlots() > 0 &&
 		(cl.stats[STAT_EQUIPMENT] & required) == required;
 }
@@ -471,8 +471,8 @@ void CL_AdjustAngles (void)
 	// ==== Aim Assist + ====
 	// cut look speed in half when facing enemy, unless
 	// mag is empty
-	if (IN_GetActiveDevice() == IN_DEVICE_GAMEPAD && in_aimassist.value &&
-		(sv_player->v.facingenemy == 1) && cl.stats[STAT_CURRENTMAG] > 0) {
+	if (IN_GetActiveDevice() == IN_DEVICE_GAMEPAD && in_aimassist.value && cl.stats[STAT_FACINGENEMY] && cl.stats[STAT_CURRENTMAG] > 0)
+	{
 		speed *= 0.5f;
 	}
 	// additionally, slice look speed when ADS/scopes
@@ -540,7 +540,7 @@ void CL_BaseMove (usercmd_t *cmd)
 	Q_memset (cmd, 0, sizeof(*cmd));
 
 	// cypress - we handle movespeed in QC now.
-	cl_backspeed = cl_forwardspeed = cl_sidespeed = sv_player->v.maxspeed;
+	cl_backspeed = cl_forwardspeed = cl_sidespeed = cl.maxspeed;
 
 	// Throttle side and back speeds
 	cl_sidespeed *= 0.8f;
@@ -594,136 +594,15 @@ void CL_BaseMove (usercmd_t *cmd)
 	}	
 }
 
-int infront(edict_t *ent1, edict_t *ent2)
-{
-	vec3_t vec;
-	float dot;
-	VectorSubtract(ent2->v.origin,ent1->v.origin,vec);
-	VectorNormalize(vec);
-
-	vec3_t temp_angle,temp_forward,temp_right,temp_up;
-	VectorCopy(cl.viewangles,temp_angle);
-
-	AngleVectors(temp_angle,temp_forward,temp_right,temp_up);
-
-	dot = DotProduct(vec,temp_forward);
-	if(dot > 0.98f)
-	{
-		return 1;
-	}
-	return 0;
-}
-
-int EN_Find(int num,char *string)
-{
-	edict_t *ed;
-
-	int e;
-	e = num;
-
-	for(e++; e < sv.num_edicts; e++)
-	{
-		ed = EDICT_NUM(e);
-		if(ed->free)
-			continue;
-		if(!strcmp(PR_GetString(ed->v.classname),string))
-		{
-			return e;
-		}
-	}
-	return 0;
-}
-
 #ifdef __WII__
 extern qboolean aimsnap;
 #endif
-void CL_Aim_Snap(void)
-{
-	edict_t *z,*bz,*player;
-	int znum;
-	trace_t trace;
-	float bestDist = 10000;
-	vec3_t distVec, zOrg, pOrg;
-	//32 is v_ofs num
-
-	bz = sv.edicts;
-
-	int vofs = 32;//32 is actual v_ofs num
-	int aimOfs = -10;//30 is top of bbox, 20 is our goal, so -10
-	//Zombie body bbox vert max = 30
-	//20 is the offset of the height of the zombie that we're aiming at, 20 above the origin
-	//Crawler body bbox vert max = -15
-
-	//Equation = origin + bbox vertical offset - 20
-
-	player = EDICT_NUM(cl.viewentity);
-	VectorCopy(player->v.origin,pOrg);
-	pOrg[2] += vofs;
-
-	if (cl.perks & 64)
-    	znum = EN_Find(0,"ai_zombie_head");
-	else
-    	znum = EN_Find(0,"ai_zombie");
-
-	z = EDICT_NUM(znum);
-	VectorCopy(z->v.origin,zOrg);
-	zOrg[2] += z->v.maxs[2];//Setting to top of zomb ent
-	zOrg[2] += aimOfs;
-
-	while(znum != 0)
-	{
-		if((z->v.health > 0) && infront(player,z))
-		{
-			VectorCopy(z->v.origin,zOrg);
-			zOrg[2] += aimOfs;
-			VectorSubtract(pOrg,zOrg,distVec);
-			if(VectorLength(distVec) < bestDist)
-			{
-				trace = SV_Move (pOrg, vec3_origin, vec3_origin,zOrg, 1, player);
-				if (trace.fraction >= 1)
-				{
-					bestDist = VectorLength(distVec);
-					bz = z;
-				}
-			}
-		}
-		if (cl.perks & 64)
-			znum = EN_Find(znum,"ai_zombie_head");
-		else
-			znum = EN_Find(znum,"ai_zombie");
-		z = EDICT_NUM(znum);
-	}
-
-	if(bz != sv.edicts)
-	{
-		VectorCopy(bz->v.origin,zOrg);
-		zOrg[2] += bz->v.maxs[2];//Setting to top of bbox
-		zOrg[2] += aimOfs;
-		VectorSubtract(zOrg,pOrg,distVec);
-		VectorNormalize(distVec);
-		vectoangles(distVec,distVec);
-		distVec[0] += (distVec[0]  > 180)? -360 : 0;//Need to bound pitch around 0, from -180, to + 180
-		distVec[0] *= -1;//inverting pitch
-
-		if(distVec[0] < -70 || distVec[0] > 80)
-			return;
-#ifdef __WII__
-		aimsnap = true;
-#endif
-		VectorCopy(distVec,cl.viewangles);
-#ifdef __WII__
-		aimsnap = false;
-#endif
-	}
-}
-
 
 /*
 ==============
 CL_SendMove
 ==============
 */
-int zoom_snap;
 float angledelta(float a);
 float deltaPitch,deltaYaw;
 #ifdef __WII__
@@ -745,27 +624,8 @@ void CL_SendMove (usercmd_t *cmd)
 
 	cl.cmd = *cmd;
 
-	//==== Aim Assist Code ====
-	if (IN_GetActiveDevice() == IN_DEVICE_GAMEPAD &&
-		(cl.stats[STAT_ZOOM] == 1 || cl.stats[STAT_ZOOM] == 2) &&
-		(in_aimassist.value || (cl.perks & 64)))
-	{
-		if(!zoom_snap)
-		{
-
-			CL_Aim_Snap();
-			zoom_snap = 1;
-		}
-	}
-	else {
-		zoom_snap = 0;
-#ifdef __WII__
-		aimsnap = false;
-#endif
-	}
-
 	//==== Sniper Scope Swaying ====
-	if(cl.stats[STAT_ZOOM] == 2 && !(cl.perks & 64))
+	if (cl.viewentity == cl.playerentity && cl.stats[STAT_ZOOM] == 2 && !(cl.perks & PERK_DEADSHOT))
 	{
 		vec3_t vang;
 
@@ -872,6 +732,13 @@ void CL_SendMove (usercmd_t *cmd)
 		bits |= 1024;
 
 	bits = CL_EquipmentFilterButtons(bits);
+	if (cl.viewentity != cl.playerentity)
+	{
+		bits |= cl.spectator_buttons;
+		cl.spectator_buttons = 0;
+	}
+	if (IN_GetActiveDevice() == IN_DEVICE_GAMEPAD && (in_aimassist.value || (cl.perks & PERK_DEADSHOT)))
+		bits |= MOVE_OPTION_AIMASSIST;
 	if (IN_AutoSemiEnabled())
 		bits |= MOVE_OPTION_AUTO_SEMI;
 	if (IN_ToggleADSEnabled())
@@ -898,6 +765,13 @@ void CL_SendMove (usercmd_t *cmd)
 //
 	if (++cl.movemessages <= 2)
 		return;
+
+	if (cl.viewdata_ack_pending)
+	{
+		MSG_WriteByte (&buf, clc_viewdata_ack);
+		MSG_WriteShort (&buf, (short)cl.viewdata_sequence);
+		cl.viewdata_ack_pending = false;
+	}
 
 	if (NET_SendUnreliableMessage (cls.netcon, &buf) == -1)
 	{

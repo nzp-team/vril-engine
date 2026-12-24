@@ -21,7 +21,12 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 struct qsockaddr
 {
+#if defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__)
+	unsigned char sa_len;
+	unsigned char sa_family;
+#else
 	short sa_family;
+#endif
 	unsigned char sa_data[14];
 };
 
@@ -221,11 +226,13 @@ void NET_FreeQSocket(qsocket_t *);
 double SetNetTime(void);
 
 
+#include "../../net_room_listing.h"
+
 #define HOSTCACHESIZE	8
 
 typedef struct
 {
-	char	name[16];
+	char	name[40];
 	char	map[16];
 	char	cname[32];
 	int		users;
@@ -233,6 +240,7 @@ typedef struct
 	int		driver;
 	int		ldriver;
 	struct qsockaddr addr;
+	coop_room_listing_t room;
 } hostcache_t;
 
 extern int hostCacheCount;
@@ -259,6 +267,7 @@ struct qsocket_s	*NET_CheckNewConnections (void);
 // returns a new connection number if there is one pending, else -1
 
 struct qsocket_s	*NET_Connect (char *host);
+qsocket_t *NET_ConnectAddress (char *address);
 // called by client to connect to a host.  Returns -1 if not able to
 
 qboolean NET_CanSendMessage (qsocket_t *sock);

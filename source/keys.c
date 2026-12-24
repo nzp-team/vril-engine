@@ -19,6 +19,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 */
 #include "nzportable_def.h"
+#include "menu/menu_defs.h"
 
 /*
 key up events are sent even if in console mode
@@ -63,6 +64,8 @@ static const char *(*platform_keynum_to_string)(int keynum);
 extern float scr_usetime_off;
 
 #ifdef PLATFORM_KEYBOARD_OSK
+static qboolean osk_key_consumed[MAX_KEYS];
+
 void Con_OSK_f (char *input, char *output, int outlen);
 void Con_SetOSKActive(qboolean active);
 qboolean Con_isSetOSKActive(void);
@@ -220,19 +223,15 @@ void Key_Console (int key)
 	if (key == K_SPACE)
 		key = ' ';
 
-#ifdef PLATFORM_KEYBOARD_OSK
-	if (Con_isSetOSKActive()) {
-		Menu_OSK_Key (key);
+#if defined(PLATFORM_KEYBOARD_SYSTEM)
+	if (key == K_SELECT) {
+		IN_OpenOSKeyboard();
+		return;
 	}
-
+#elif defined(PLATFORM_KEYBOARD_OSK)
 	if (key == K_SELECT) {
 		Con_SetOSKActive(true);
 		Con_OSK_f(key_lines[edit_line]+1, consoleInput, 72);
-		return;
-	}
-#elif PLATFORM_KEYBOARD_SYSTEM
-	if (key == K_SELECT) {
-		IN_OpenOSKeyboard();
 		return;
 	}
 #endif
@@ -330,7 +329,7 @@ void Key_Console (int key)
 
 //============================================================================
 
-char chat_buffer[32];
+char chat_buffer[CHAT_TEXT_SIZE];
 qboolean team_message = false;
 
 void Key_Message (int key)
@@ -374,7 +373,7 @@ void Key_Message (int key)
 	if (key < 32 || key > 127)
 		return;	// non printable
 
-	if (chat_bufferlen == 31)
+	if (chat_bufferlen == sizeof(chat_buffer) - 1)
 		return; // all full
 
 	chat_buffer[chat_bufferlen++] = key;
@@ -948,8 +947,48 @@ void Key_Event (int key, qboolean down)
 	if (key < 0 || key >= MAX_KEYS)
 		return;
 
+#ifdef PLATFORM_KEYBOARD_OSK
+	// Don't pass the button that closed the OSK back to the menu.
+	if (down && osk_key_consumed[key])
+		return;
+	if (!down)
+		osk_key_consumed[key] = false;
+#endif
+
 	if (LoadingScreen_Key(key, down))
 		return;
+
+	// Spectating must work even with legacy configs that bind mouse2
+	// to movement. Let releases through for keys held before bleed-out.
+	if (down && cl.viewentity != cl.playerentity && key_dest == key_game && !con_forcedup)
+	{
+		int button;
+
+		switch (key)
+		{
+		case K_MOUSE1:
+		case K_RTRIGGER:
+		case K_ZRTRIGGER:
+			button = 1;
+			break;
+		case K_MOUSE2:
+		case K_LTRIGGER:
+		case K_ZLTRIGGER:
+			button = MOVE_BUTTON_AIM;
+			break;
+		default:
+			button = 0;
+			break;
+		}
+
+		if (button)
+		{
+			if (!keydown[key])
+				cl.spectator_buttons |= button;
+			keydown[key] = true;
+			return;
+		}
+	}
 
 	// Picker keys bypass tap/hold/double-tap bindings. Releases still reach
 	// the normal path so actions held before opening cannot get stuck.
@@ -958,6 +997,30 @@ void Key_Event (int key, qboolean down)
 		lastkeytime = oldkeytime = 0;
 		return;
 	}
+
+#ifdef PLATFORM_KEYBOARD_OSK
+	if (Con_isSetOSKActive () && down) {
+		osk_key_consumed[key] = true;
+		if (keydown[key])
+			return;
+
+		keydown[key] = true;
+		Menu_OSK_Key (key);
+
+		if (!Con_isSetOSKActive ()) {
+			if (key_dest == key_console) {
+				strcpy(key_lines[edit_line]+1, consoleInput);
+				key_linepos = Q_strlen(key_lines[edit_line]);
+				consoleInput[0] = 0;
+			}
+#ifdef MENU_COOPERATIVE
+			else if (key_dest == key_menu)
+				Menu_CoopNameOSKClosed (key == MENU_KEY_SAVE_INPUT);
+#endif
+		}
+		return;
+	}
+#endif
 
 	oldkey = lastkey;
 	keydown[key] = down;
@@ -984,21 +1047,6 @@ void Key_Event (int key, qboolean down)
 		defernormal[key] = key == K_START || (keybindings[key] && *keybindings[key]);
 	}
 	lastkey = key;
-
-#ifdef PLATFORM_KEYBOARD_OSK
-	if (Con_isSetOSKActive() && down)  {
-		Menu_OSK_Key (key);
-		
-		if (!Con_isSetOSKActive()) {
-			strcpy(key_lines[edit_line]+1, consoleInput);
-			key_linepos = Q_strlen(key_lines[edit_line]);
-			consoleInput[0] = 0;
-			return;
-		} else {
-			return;
-		}
-	}
-#endif
 
 	if (!down) {
 		if (holdstart[key]) {
@@ -1207,6 +1255,9 @@ void Key_ClearStates (void)
 			Key_ReleasePressureBinding(i);
 		pressure_binding[i] = 0;
 		pressure_down[i] = false;
+#endif
+#ifdef PLATFORM_KEYBOARD_OSK
+		osk_key_consumed[i] = false;
 #endif
 		keydown[i] = false;
 		key_repeats[i] = 0;

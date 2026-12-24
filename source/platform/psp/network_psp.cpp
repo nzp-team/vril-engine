@@ -49,23 +49,29 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #define htonl(x) __builtin_bswap32(x)
 
 #define ADHOC_NET 29
+#define ADHOC_ENOSPACE		0x80410001
+#define ADHOC_EINVALIDSOCKET	0x80410701
+#define ADHOC_ESHORTBUFFER	0x80400706
+#define ADHOC_ESOCKETDELETED	0x80410707
 #define ADHOC_EWOULDBLOCK	0x80410709
+#define ADHOC_ENOTINITIALIZED	0x80410712
+#define ADHOC_ETIMEOUT		0x80410715
+#define ADHOC_ENOENTRY		0x80410716
 
 #define MAXHOSTNAMELEN	64
 #define EWOULDBLOCK		111
 #define ECONNREFUSED	11
 
 int totalAccessPoints = 0;
-cvar_t accesspoint = {"accesspoint", "1", true};
 int accessPointNumber[100];
 
 
 typedef struct sockaddr_adhoc
 {
-        char   len;
-        short family;
-        u16	port;
-        char mac[6];
+	u8 len;
+	u8 family;
+	u16 port;
+	char mac[6];
 	char zero[6];
 } sockaddr_adhoc;
 
@@ -74,15 +80,13 @@ typedef struct sockaddr_adhoc
 #define sceUtilityUnLoadNetModule
 #endif
 
-static pdpStatStruct gPdpStat;
-pdpStatStruct *findPdpStat(int socket, pdpStatStruct *pdpStat)
+static const pdpStatStruct *FindPdpStat (int socket, const pdpStatStruct *stat)
 {
-	if(socket == pdpStat->pdpId) {
-		memcpy_vfpu(&gPdpStat, pdpStat, sizeof(pdpStatStruct));
-		return &gPdpStat;
-	}
-		if(pdpStat->next) return findPdpStat(socket, pdpStat->next);
-		return (pdpStatStruct *)-1;
+	for (; stat; stat = stat->next)
+		if (stat->pdpId == socket)
+			return stat;
+
+	return NULL;
 }
 
 
@@ -100,6 +104,9 @@ namespace quake
 
 			int init (void)
 			{
+				if (!sceWlanGetSwitchState ())
+					return -1;
+
 				if(totalAccessPoints == 0)
 				{
 					int iNetIndex;
@@ -115,14 +122,6 @@ namespace quake
 					if(accesspoint.value > totalAccessPoints)
 						Cvar_SetValue("accesspoint", 1);
 				}
-
-				if(!host_initialized)
-				{
-					Cvar_RegisterVariable(&accesspoint);
-				}
-
-				if(!tcpipAvailable)
-					return -1;
 
 				char szMyIPAddr[32];
 				struct qsockaddr addr;
@@ -154,7 +153,7 @@ namespace quake
 					return -1;
 				}
 
-				if(!connect_to_apctl(accessPointNumber[(int)accesspoint.value]))
+				if (!connect_to_apctl(accessPointNumber[CLAMP(0, (int)accesspoint.value, totalAccessPoints)]))
 				{
 					Con_Printf("Unable to connect to access point\n");
 					pspSdkInetTerm();
@@ -212,6 +211,7 @@ namespace quake
 				close_socket(control_socket);
 
 				pspSdkInetTerm();
+				tcpipAvailable = false;
 
 				// Now to unload the network modules, no need to keep them loaded all the time
 				sceUtilityUnloadNetModule(PSP_NET_MODULE_INET);
@@ -598,12 +598,59 @@ namespace quake
 		{
 			static int accept_socket = -1;		// socket for fielding new connections
 			static int control_socket = -1;
-			static int broadcast_socket = 0;
 			static struct qsockaddr broadcast_addr;
+			static qboolean socket_failed;
+
+			static void socket_error (const char *operation, int result)
+			{
+				if (!socket_failed)
+					Con_Printf ("Ad-Hoc: %s failed (%08X).\n", operation, (unsigned int)result);
+				socket_failed = true;
+			}
+
+			static qboolean group_connected (void)
+			{
+				int state;
+
+				return sceWlanGetSwitchState () && sceNetAdhocctlGetState (&state) == 0 && state == 1;
+			}
+
+			extern "C" qboolean NET_PSPAdhocHealthy (void)
+			{
+				struct qsockaddr addr;
+
+				return !socket_failed && control_socket >= 0 && group_connected () && get_socket_addr (control_socket, &addr) == 0;
+			}
+
+			static int packet_error (const char *operation, int result)
+			{
+				switch ((unsigned int)result)
+				{
+				case ADHOC_EWOULDBLOCK:
+				case ADHOC_ETIMEOUT:
+				case ADHOC_ENOSPACE:
+				case ADHOC_ENOENTRY:
+					return 0;
+				case ADHOC_EINVALIDSOCKET:
+				case ADHOC_ESOCKETDELETED:
+				case ADHOC_ENOTINITIALIZED:
+					socket_error (operation, result);
+					return -1;
+				default:
+					if (!group_connected ())
+					{
+						socket_error (operation, result);
+						return -1;
+					}
+					return 0;
+				}
+			}
 
 			int init (void)
 			{
-				if(!tcpipAvailable) return -1;
+				socket_failed = false;
+				if (!sceWlanGetSwitchState ())
+					return -1;
 
 				struct qsockaddr addr;
 				char *colon;
@@ -615,8 +662,7 @@ namespace quake
 				sceUtilityLoadNetModule(PSP_NET_MODULE_COMMON);
 				sceUtilityLoadNetModule(PSP_NET_MODULE_ADHOC);
 
-				int stateLast = -1;
-				rc = pspSdkAdhocInit("ULUS00443");
+				rc = pspSdkAdhocInit (NZP_ADHOC_PRODUCT);
 				if(rc < 0) {
 					Con_Printf("Couldn't initialise the network %08X\n", rc);
 					sceUtilityUnloadNetModule(PSP_NET_MODULE_ADHOC);
@@ -624,7 +670,7 @@ namespace quake
 					return -1;
 				}
 
-				rc = sceNetAdhocctlConnect((const char *)"quake");
+				rc = sceNetAdhocctlConnect (NZP_ADHOC_GROUP);
 				if(rc < 0) {
 					Con_Printf("Couldn't initialise the network %08X\n", rc);
 					pspSdkAdhocTerm();
@@ -633,18 +679,15 @@ namespace quake
 					return -1;
 				}
 
-				while (1) {
+				for (int poll = 0; ; poll++) {
 					int state;
 					rc = sceNetAdhocctlGetState(&state);
-					if (rc != 0) {
+					if (rc != 0 || poll >= 100) {
 						Con_Printf("Couldn't initialise the network %08X\n", rc);
 						pspSdkAdhocTerm();
 						sceUtilityUnloadNetModule(PSP_NET_MODULE_ADHOC);
 						sceUtilityUnloadNetModule(PSP_NET_MODULE_COMMON);
 						return -1;
-					}
-					if (state > stateLast) {
-						stateLast = state;
 					}
 					if (state == 1) {
 						break;
@@ -659,23 +702,23 @@ namespace quake
 					Cvar_Set ("hostname", buff);
 				}
 
-				if ((control_socket = open_socket(0)) == -1) {
+				if ((control_socket = open_socket(0)) == -1 || get_socket_addr (control_socket, &addr) < 0) {
+					if (control_socket >= 0)
+						close_socket (control_socket);
+					control_socket = -1;
 					pspSdkAdhocTerm();
 					sceUtilityUnloadNetModule(PSP_NET_MODULE_ADHOC);
 					sceUtilityUnloadNetModule(PSP_NET_MODULE_COMMON);
-					Sys_Error("Unable to open control socket\n");
+					return -1;
 				}
 
 				((sockaddr_adhoc *)&broadcast_addr)->family = ADHOC_NET;
 				for(i=0; i<6; i++) ((sockaddr_adhoc *)&broadcast_addr)->mac[i] = 0xFF;
 				((sockaddr_adhoc *)&broadcast_addr)->port = net_hostport;
 
-				get_socket_addr (control_socket, &addr);
 				Q_strcpy(my_tcpip_address,  addr_to_string(&addr));
 				colon = Q_strrchr(my_tcpip_address, ':');
 				if (colon) *colon = 0;
-
-				listen(true);
 
 				Con_Printf("AdHoc Initialized\n");
 				tcpipAvailable = true;
@@ -688,8 +731,11 @@ namespace quake
 			void shut_down (void)
 			{
 				listen(false);
-				close_socket(control_socket);
+				if (control_socket >= 0)
+					close_socket(control_socket);
+				control_socket = -1;
 				pspSdkAdhocTerm();
+				tcpipAvailable = tcpipAdhoc = false;
 
 				// Now to unload the network modules, no need to keep them loaded all the time
 				sceUtilityUnloadNetModule(PSP_NET_MODULE_ADHOC);
@@ -705,8 +751,7 @@ namespace quake
 				{
 					if (accept_socket != -1)
 						return;
-					if ((accept_socket = open_socket(net_hostport)) == -1)
-						Sys_Error ("Unable to open accept socket\n");
+					accept_socket = open_socket(net_hostport);
 					return;
 				}
 
@@ -722,17 +767,22 @@ namespace quake
 			int open_socket (int port)
 			{
 				u8 mac[8];
-				sceWlanGetEtherAddr(mac);
-				int rc = sceNetAdhocPdpCreate(mac, port, 0x2000, 0);
-				if(rc < 0) return -1;
-				return rc;
+				int result;
+
+				result = sceWlanGetEtherAddr (mac);
+				if (result >= 0)
+					result = sceNetAdhocPdpCreate (mac, port, 0x2000, 0);
+				if (result >= 0)
+					return result;
+
+				socket_error ("opening a socket", result);
+				return -1;
 			}
 
 			//=============================================================================
 
 			int close_socket (int socket)
 			{
-				if (socket == broadcast_socket) broadcast_socket = 0;
 				return sceNetAdhocPdpDelete(socket, 0);
 			}
 
@@ -752,11 +802,11 @@ namespace quake
 					return -1;
 
 				int err = sceNetAdhocGetPdpStat(&length, pdpStat);
-				if(err < 0) return -1;
+				if (err < 0 || !length) return -1;
 
-				pdpStatStruct *tempPdp = findPdpStat(accept_socket, pdpStat);
+				const pdpStatStruct *tempPdp = FindPdpStat (accept_socket, pdpStat);
 
-				if(tempPdp->pdpId < 0) return -1;
+				if (!tempPdp) return -1;
 
 				if(tempPdp->rcvdData > 0) return accept_socket;
 
@@ -769,13 +819,25 @@ namespace quake
 			{
 				unsigned short port;
 				int datalength = len;
-				unsigned int ret;
+				int ret;
 
-				sceKernelDelayThread(1);
+				memset (addr, 0, sizeof(*addr));
+				ret = sceNetAdhocPdpRecv (socket, (unsigned char *)((sockaddr_adhoc *)addr)->mac, &port, buf, &datalength, 0, 1);
+				if (ret == (int)ADHOC_ESHORTBUFFER && datalength > len && datalength <= 65523)
+				{
+					// PSP leaves a datagram queued when it does not fit.
+					byte *discard = (byte *)malloc (datalength);
+					if (!discard)
+						return 0;
+					ret = sceNetAdhocPdpRecv (socket, (unsigned char *)((sockaddr_adhoc *)addr)->mac, &port, discard, &datalength, 0, 1);
+					free (discard);
+					if (ret >= 0)
+						return 0;
+				}
+				if (ret < 0)
+					return packet_error ("receiving a packet", ret);
 
-				ret = sceNetAdhocPdpRecv(socket, (unsigned char *)((sockaddr_adhoc *)addr)->mac, &port, buf, &datalength, 0, 1);
-				if(ret == ADHOC_EWOULDBLOCK) return 0;
-
+				addr->sa_family = ADHOC_NET;
 				((sockaddr_adhoc *)addr)->port = port;
 
 				return datalength;
@@ -783,30 +845,9 @@ namespace quake
 
 			//=============================================================================
 
-			static int make_socket_broadcast_capable (int socket)
-			{
-				broadcast_socket = socket;
-				return 0;
-			}
-
-			//=============================================================================
-
 			int broadcast (int socket, byte *buf, int len)
 			{
-				int ret;
-
-				if (socket != broadcast_socket)
-				{
-					if (broadcast_socket != 0)
-						Sys_Error("Attempted to use multiple broadcasts sockets\n");
-					ret = make_socket_broadcast_capable (socket);
-					if (ret == -1)
-					{
-						Con_Printf("Unable to make socket broadcast capable\n");
-						return ret;
-					}
-				}
-
+				((sockaddr_adhoc *)&broadcast_addr)->port = net_hostport;
 				return write(socket, buf, len, &broadcast_addr);
 			}
 
@@ -814,19 +855,19 @@ namespace quake
 
 			int write (int socket, byte *buf, int len, struct qsockaddr *addr)
 			{
-				int ret = -1;
+				int ret;
 
-				ret = sceNetAdhocPdpSend(socket, (unsigned char*)((sockaddr_adhoc *)addr)->mac, ((sockaddr_adhoc *)addr)->port, buf, len, 0, 1);
-
-				//if(ret < 0) Con_Printf("Failed to send message, errno=%08X\n", ret);//blubs
-				return ret;
+				ret = sceNetAdhocPdpSend (socket, (unsigned char *)((sockaddr_adhoc *)addr)->mac, ((sockaddr_adhoc *)addr)->port, buf, len, 0, 1);
+				if (ret < 0)
+					return packet_error ("sending a packet", ret);
+				return len;
 			}
 
 			//=============================================================================
 
 			char* addr_to_string (struct qsockaddr *addr)
 			{
-				static char buffer[22];
+				static char buffer[NET_NAMELEN];
 
 				sceNetEtherNtostr((unsigned char *)((sockaddr_adhoc *)addr)->mac, buffer);
 				sprintf(buffer + strlen(buffer), ":%d", ((sockaddr_adhoc *)addr)->port);
@@ -839,7 +880,9 @@ namespace quake
 			{
 				int ha1, ha2, ha3, ha4, ha5, ha6, hp;
 
-				sscanf(string, "%x:%x:%x:%x:%x:%x:%d", &ha1, &ha2, &ha3, &ha4, &ha5, &ha6, &hp);
+				if (sscanf(string, "%x:%x:%x:%x:%x:%x:%d", &ha1, &ha2, &ha3, &ha4, &ha5, &ha6, &hp) != 7 || hp <= 0 || hp > 65535)
+					return -1;
+				memset (addr, 0, sizeof(*addr));
 				addr->sa_family = ADHOC_NET;
 				((struct sockaddr_adhoc *)addr)->mac[0] = ha1 & 0xFF;
 				((struct sockaddr_adhoc *)addr)->mac[1] = ha2 & 0xFF;
@@ -859,12 +902,13 @@ namespace quake
 				int length = sizeof(pdpStatStruct) * 20;
 
 				int err = sceNetAdhocGetPdpStat(&length, pdpStat);
-				if(err<0) return -1;
+				if (err < 0 || !length) return -1;
 
-				pdpStatStruct *tempPdp = findPdpStat(socket, pdpStat);
-				if(tempPdp->pdpId < 0) return -1;
+				const pdpStatStruct *tempPdp = FindPdpStat (socket, pdpStat);
+				if (!tempPdp) return -1;
 
-				memcpy_vfpu(((struct sockaddr_adhoc *)addr)->mac, tempPdp->mac, 6);
+				memset (addr, 0, sizeof(*addr));
+				memcpy (((struct sockaddr_adhoc *)addr)->mac, tempPdp->mac, 6);
 				((struct sockaddr_adhoc *)addr)->port = tempPdp->port;
 				addr->sa_family = ADHOC_NET;
 				return 0;
@@ -911,30 +955,48 @@ namespace quake
 
 			//=============================================================================
 
-			int pspSdkAdhocInit(char *product)
+			int pspSdkAdhocInit(const char *product)
 			{
-				u32 retVal;
-				struct productStruct temp;
+				struct productStruct identity = {};
+				int result;
 
-				retVal = sceNetInit(0x20000, 0x20, 0x1000, 0x20, 0x1000);
-				if (retVal != 0) return retVal;
+				memcpy (identity.product, product, sizeof(identity.product));
+				result = sceNetInit (0x20000, 0x20, 0x1000, 0x20, 0x1000);
+				if (result < 0)
+					return result;
 
-				retVal = sceNetAdhocInit();
-				if (retVal != 0) return retVal;
+				result = sceNetAdhocInit ();
+				if (result < 0)
+				{
+					sceNetTerm ();
+					return result;
+				}
 
-				strcpy(temp.product, product);
-				temp.unknown = 0;
-
-				retVal = sceNetAdhocctlInit(0x2000, 0x20, &temp);
-				if (retVal != 0) return retVal;
-
-				return 0;
+				result = sceNetAdhocctlInit (0x2000, 0x20, &identity);
+				if (result < 0)
+				{
+					sceNetAdhocTerm ();
+					sceNetTerm ();
+				}
+				return result;
 			}
 
 			//=============================================================================
 
 			void pspSdkAdhocTerm()
 			{
+				int state;
+
+				// Let the control thread leave the group before unloading it.
+				if (sceNetAdhocctlDisconnect () >= 0)
+				{
+					for (int poll = 0; poll < 20; poll++)
+					{
+						if (sceNetAdhocctlGetState (&state) < 0 || state == 0)
+							break;
+						sceKernelDelayThread (10000);
+					}
+				}
 				sceNetAdhocctlTerm();
 				sceNetAdhocTerm();
 				sceNetTerm();

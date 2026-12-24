@@ -412,8 +412,16 @@ Touch_Event(long long id, touch_event_t event, float x, float y)
     if (key_dest != key_game || cl.paused || cls.signon != SIGNONS)
         return;
 
-    if (Touch_TopButtonEvent(id, event, x, y) || Touch_EquipmentEvent(id, event, x, y) ||
-      Touch_UseEvent(id, event, x, y) || Touch_ControlEvent(id, event, x, y))
+    if (Touch_TopButtonEvent(id, event, x, y))
+        return;
+
+    if (cl.viewentity != cl.playerentity) {
+        if (event == TOUCH_DOWN && Touch_InUseButton(x, y))
+            cl.spectator_buttons |= 1;
+        return;
+    }
+
+    if (Touch_EquipmentEvent(id, event, x, y) || Touch_UseEvent(id, event, x, y) || Touch_ControlEvent(id, event, x, y))
         return;
 
     finger = stick.active && stick.id == id ? &stick :
@@ -606,7 +614,7 @@ Touch_Draw(void)
         for (i = 0; i < TOUCH_CONTROLS; ++i)
             Touch_ReleaseControl(i);
     } else {
-        qboolean contextual = HUD_HasUsePrompt();
+        qboolean contextual = cl.viewentity != cl.playerentity || HUD_HasUsePrompt();
         int width  = (contextual || use_held ? 80 : 70) * vid.scale;
         int height = (contextual || use_held ? 24 : 20) * vid.scale;
         int cx = vid.width / 2, cy = vid.height - 42 * vid.scale;
@@ -614,6 +622,9 @@ Touch_Draw(void)
         Draw_FillByColor(cx - width / 2, cy - height / 2, width, height, 0, 0, 0,
           use_held ? 165 : contextual ? 125 : 70);
         Touch_DrawGlyph("interact", cx, cy, 20 * vid.scale, use_held, alpha);
+
+        if (cl.viewentity != cl.playerentity)
+            return;
     }
     if (cl.stats[STAT_HEALTH] > 0) {
         Draw_Flush();

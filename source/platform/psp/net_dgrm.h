@@ -19,7 +19,6 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 */
 // net_dgrm.h
 
-extern int net_driver_to_use;
 
 int			Datagram_Init (void);
 void		Datagram_Listen (qboolean state);

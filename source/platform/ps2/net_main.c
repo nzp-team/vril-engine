@@ -382,6 +382,8 @@ qsocket_t *NET_Connect (char *host)
 			if (n < hostCacheCount)
 				goto JustDoIt;
 		}
+		if (host[0] >= '0' && host[0] <= '9')
+			goto JustDoIt;
 	}
 
 	slistSilent = host ? true : false;

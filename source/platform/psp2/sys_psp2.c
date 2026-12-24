@@ -22,8 +22,11 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "../../nzportable_def.h"
 #include "errno.h"
 #include "net_dgrm.h"
+#include "net_adhoc.h"
+#include "../../net_adhoc.h"
 #include <vitasdk.h>
 #include <psp2/message_dialog.h>
+#include <psp2/netcheck_dialog.h>
 
 #define DEBUG
 
@@ -34,6 +37,125 @@ int tex_cache = 0;
 int antialiasing;
 uint8_t netcheck_dialog_running;
 uint8_t proto_idx;
+
+static int adhoc_dialog_result;
+static SceNetAdhocctlGroupName adhoc_group;
+
+static int NET_VitaSelectDriver (int driver)
+{
+	int previous = net_driverlevel;
+
+	Datagram_Shutdown ();
+	proto_idx = driver;
+	net_driverlevel = 1;
+	Datagram_Init ();
+	net_driverlevel = previous;
+
+	return net_landrivers[driver].initialized ? 1 : -1;
+}
+
+static int NET_VitaAdhocError (const char *operation, int result)
+{
+	Con_Printf ("Ad-Hoc: %s failed (%08X).\n", operation, (unsigned int)result);
+	NET_VitaSelectDriver (0);
+	return -1;
+}
+
+int NET_SetAdhoc (qboolean adhoc, qboolean hosting)
+{
+	SceNetAdhocctlAdhocId identity;
+	SceNetCheckDialogParam param;
+	int result;
+
+	(void)hosting;
+
+	if (sv.active || cls.state == ca_connected || slistInProgress)
+		return -1;
+	if (netcheck_dialog_running)
+		return 0;
+	if (!adhoc)
+	{
+		adhoc_dialog_result = 0;
+		return net_landrivers[0].initialized ? 1 : NET_VitaSelectDriver (0);
+	}
+	if (adhoc_dialog_result)
+	{
+		result = adhoc_dialog_result;
+		adhoc_dialog_result = 0;
+		return result;
+	}
+	if (net_landrivers[1].initialized && AdHoc_Healthy ())
+		return 1;
+
+	Datagram_Shutdown ();
+
+	result = sceNetAdhocInit ();
+	if (result < 0)
+		return NET_VitaAdhocError ("sceNetAdhocInit", result);
+
+	memset (&identity, 0, sizeof(identity));
+	identity.type = SCE_NET_ADHOCCTL_ADHOCTYPE_PRODUCT_ID;
+	memcpy (identity.data, NZP_ADHOC_PRODUCT, sizeof(identity.data));
+	result = sceNetAdhocctlInit (&identity);
+	if (result < 0)
+	{
+		sceNetAdhocTerm ();
+		return NET_VitaAdhocError ("sceNetAdhocctlInit", result);
+	}
+
+	sceNetCheckDialogParamInit (&param);
+	memset (&adhoc_group, 0, sizeof(adhoc_group));
+	memcpy (adhoc_group.data, NZP_ADHOC_GROUP, sizeof(NZP_ADHOC_GROUP) - 1);
+	memcpy (param.npCommunicationId.data, identity.data, sizeof(param.npCommunicationId.data));
+	param.mode = SCE_NETCHECK_DIALOG_MODE_PSP_ADHOC_CONN;
+	param.groupName = &adhoc_group;
+	param.timeoutUs = 10000000;
+
+	result = sceNetCheckDialogInit (&param);
+	if (result < 0)
+	{
+		sceNetAdhocctlTerm ();
+		sceNetAdhocTerm ();
+		return NET_VitaAdhocError ("sceNetCheckDialogInit", result);
+	}
+
+	netcheck_dialog_running = 1;
+	return 0;
+}
+
+static void NET_VitaPollAdhoc (void)
+{
+	SceNetCheckDialogResult result;
+	int status;
+
+	if (!netcheck_dialog_running || sceNetCheckDialogGetStatus () != SCE_COMMON_DIALOG_STATUS_FINISHED)
+		return;
+
+	memset (&result, 0, sizeof(result));
+	status = sceNetCheckDialogGetResult (&result);
+	sceNetCheckDialogTerm ();
+	netcheck_dialog_running = 0;
+
+	if (status >= 0)
+		status = result.result;
+
+	if (status == SCE_COMMON_DIALOG_RESULT_OK)
+	{
+		adhoc_dialog_result = NET_VitaSelectDriver (1);
+		if (adhoc_dialog_result > 0)
+			return;
+
+		Con_Printf ("Ad-Hoc: could not open the control socket.\n");
+	}
+	else
+		Con_Printf ("Ad-Hoc: system dialog ended with %08X.\n", (unsigned int)status);
+
+	sceNetAdhocctlTerm ();
+	sceNetAdhocTerm ();
+	NET_VitaSelectDriver (0);
+	adhoc_dialog_result = -1;
+}
+
 extern int gl_ssaa;
 extern int m_state;
 
@@ -268,7 +390,7 @@ void Sys_Printf(char *fmt, ...)
 	va_start(argptr, fmt);
 	vsnprintf(buf, sizeof(buf), fmt, argptr);
 	va_end(argptr);
-	Log(buf);
+	Log("%s", buf);
 #endif
 
 }
@@ -648,24 +770,7 @@ int quake_main (unsigned int argc, void* argv){
 		// Prevent screen power-off
 		sceKernelPowerTick(0);
 
-		// AdHoc Message Dialog
-		if (netcheck_dialog_running == 1) {
-			SceCommonDialogStatus status = sceNetCheckDialogGetStatus();
-			if (status == 2) {
-				SceNetCheckDialogResult result;
-				memset(&result, 0, sizeof(SceNetCheckDialogResult));
-				sceNetCheckDialogGetResult(&result);
-
-				if (result.result == SCE_COMMON_DIALOG_RESULT_OK) {
-					proto_idx = 1;
-				} else {
-					proto_idx = 0;
-				}
-
-				sceNetCheckDialogTerm();
-				Datagram_Init();
-			}
-		}
+		NET_VitaPollAdhoc ();
 
 		// OSK manage for Console / Input
 		if (key_dest == key_console)

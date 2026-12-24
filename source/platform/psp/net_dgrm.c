@@ -23,7 +23,10 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "pspkernel.h"
 
 #include "../../nzportable_def.h"
+#include "../../coop_room.h"
 #include "net_dgrm.h"
+
+qboolean NET_PSPAdhocHealthy (void);
 
 // these two macros are to make the code more readable
 #define sfunc	net_landrivers[sock->landriver]
@@ -31,7 +34,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 static int net_landriverlevel;
 
-int net_driver_to_use;
+static int net_driver_to_use = -1;
 
 /* statistic counters */
 int	packetsSent = 0;
@@ -75,12 +78,13 @@ char *StrAddr (struct qsockaddr *addr)
 
 
 
+// Keep reliable fragments below the LAN MTU, including protocol headers.
+#define PSP_RELIABLE_PAYLOAD 1400
+
+static int SendMessageNext (qsocket_t *sock);
+
 int Datagram_SendMessage (qsocket_t *sock, sizebuf_t *data)
 {
-	unsigned int	packetLen;
-	unsigned int	dataLen;
-	unsigned int	eom;
-
 #ifdef DEBUG
 	if (data->cursize == 0)
 		Sys_Error("zero length message\n");
@@ -92,64 +96,55 @@ int Datagram_SendMessage (qsocket_t *sock, sizebuf_t *data)
 		Sys_Error("called with canSend == false\n");
 #endif
 
-	Q_memcpy(sock->sendMessage, data->data, data->cursize);
+	Q_memcpy (sock->sendMessage, data->data, data->cursize);
 	sock->sendMessageLength = data->cursize;
-
-	if (data->cursize <= MAX_DATAGRAM)
-	{
-		dataLen = data->cursize;
-		eom = NETFLAG_EOM;
-	}
-	else
-	{
-		dataLen = MAX_DATAGRAM;
-		eom = 0;
-	}
-	packetLen = NET_HEADERSIZE + dataLen;
-
-	packetBuffer.length = BigLong(packetLen | (NETFLAG_DATA | eom));
-	packetBuffer.sequence = BigLong(sock->sendSequence++);
-	Q_memcpy (packetBuffer.data, sock->sendMessage, dataLen);
-
 	sock->canSend = false;
+	sock->sendNext = true;
+	sock->nextSendAttempt = 0;
 
-	if (sfunc.Write (sock->socket, (byte *)&packetBuffer, packetLen, &sock->addr) == -1)
-		return -1;
-
-	sock->lastSendTime = net_time;
-	packetsSent++;
-	return 1;
+	// A full send buffer leaves this message queued.
+	return SendMessageNext (sock) == -1 ? -1 : 1;
 }
 
-
-int SendMessageNext (qsocket_t *sock)
+static int SendMessageNext (qsocket_t *sock)
 {
 	unsigned int	packetLen;
 	unsigned int	dataLen;
 	unsigned int	eom;
+	int				result;
 
-	if (sock->sendMessageLength <= MAX_DATAGRAM)
+	if (net_time < sock->nextSendAttempt)
+		return 0;
+
+	if (sock->sendMessageLength <= PSP_RELIABLE_PAYLOAD)
 	{
 		dataLen = sock->sendMessageLength;
 		eom = NETFLAG_EOM;
 	}
 	else
 	{
-		dataLen = MAX_DATAGRAM;
+		dataLen = PSP_RELIABLE_PAYLOAD;
 		eom = 0;
 	}
 	packetLen = NET_HEADERSIZE + dataLen;
 
 	packetBuffer.length = BigLong(packetLen | (NETFLAG_DATA | eom));
-	packetBuffer.sequence = BigLong(sock->sendSequence++);
+	packetBuffer.sequence = BigLong(sock->sendSequence);
 	Q_memcpy (packetBuffer.data, sock->sendMessage, dataLen);
 
-	sock->sendNext = false;
-
-	if (sfunc.Write (sock->socket, (byte *)&packetBuffer, packetLen, &sock->addr) == -1)
-		return -1;
+	result = sfunc.Write (sock->socket, (byte *)&packetBuffer, packetLen, &sock->addr);
+	if (result <= 0)
+	{
+		if (result == 0)
+			sock->nextSendAttempt = net_time + 0.02;
+		return result;
+	}
 
 	sock->lastSendTime = net_time;
+	sock->nextSendAttempt = 0;
+	sock->reliableRetries = 0;
+	sock->sendSequence++;
+	sock->sendNext = false;
 	packetsSent++;
 	return 1;
 }
@@ -160,15 +155,19 @@ int ReSendMessage (qsocket_t *sock)
 	unsigned int	packetLen;
 	unsigned int	dataLen;
 	unsigned int	eom;
+	int				result;
 
-	if (sock->sendMessageLength <= MAX_DATAGRAM)
+	if (net_time < sock->nextSendAttempt)
+		return 0;
+
+	if (sock->sendMessageLength <= PSP_RELIABLE_PAYLOAD)
 	{
 		dataLen = sock->sendMessageLength;
 		eom = NETFLAG_EOM;
 	}
 	else
 	{
-		dataLen = MAX_DATAGRAM;
+		dataLen = PSP_RELIABLE_PAYLOAD;
 		eom = 0;
 	}
 	packetLen = NET_HEADERSIZE + dataLen;
@@ -177,12 +176,18 @@ int ReSendMessage (qsocket_t *sock)
 	packetBuffer.sequence = BigLong(sock->sendSequence - 1);
 	Q_memcpy (packetBuffer.data, sock->sendMessage, dataLen);
 
-	sock->sendNext = false;
-
-	if (sfunc.Write (sock->socket, (byte *)&packetBuffer, packetLen, &sock->addr) == -1)
-		return -1;
+	result = sfunc.Write (sock->socket, (byte *)&packetBuffer, packetLen, &sock->addr);
+	if (result <= 0)
+	{
+		if (result == 0)
+			sock->nextSendAttempt = net_time + 0.02;
+		return result;
+	}
 
 	sock->lastSendTime = net_time;
+	sock->nextSendAttempt = 0;
+	if (sock->reliableRetries < 2)
+		sock->reliableRetries++;
 	packetsReSent++;
 	return 1;
 }
@@ -205,7 +210,7 @@ qboolean Datagram_CanSendUnreliableMessage (qsocket_t *sock)
 
 int Datagram_SendUnreliableMessage (qsocket_t *sock, sizebuf_t *data)
 {
-	int 	packetLen;
+	int 	packetLen, result;
 
 #ifdef DEBUG
 	if (data->cursize == 0)
@@ -221,8 +226,9 @@ int Datagram_SendUnreliableMessage (qsocket_t *sock, sizebuf_t *data)
 	packetBuffer.sequence = BigLong(sock->unreliableSendSequence++);
 	Q_memcpy (packetBuffer.data, data->data, data->cursize);
 
-	if (sfunc.Write (sock->socket, (byte *)&packetBuffer, packetLen, &sock->addr) == -1)
-		return -1;
+	result = sfunc.Write (sock->socket, (byte *)&packetBuffer, packetLen, &sock->addr);
+	if (result <= 0)
+		return result;
 
 	packetsSent++;
 	return 1;
@@ -237,12 +243,6 @@ int	Datagram_GetMessage (qsocket_t *sock)
 	struct qsockaddr readaddr;
 	unsigned int	sequence;
 	unsigned int	count;
-
-#if 0
-	if (!sock->canSend)
-		if ((net_time - sock->lastSendTime) > 1.0)
-			ReSendMessage (sock);
-#endif
 
 	while(1)
 	{
@@ -276,9 +276,13 @@ int	Datagram_GetMessage (qsocket_t *sock)
 			continue;
 		}
 
-		length = BigLong(packetBuffer.length);
-		flags = length & (~NETFLAG_LENGTH_MASK);
-		length &= NETFLAG_LENGTH_MASK;
+		flags = BigLong(packetBuffer.length);
+		if ((flags & NETFLAG_LENGTH_MASK) != length)
+		{
+			shortPacketCount++;
+			continue;
+		}
+		flags &= ~NETFLAG_LENGTH_MASK;
 
 		if (flags & NETFLAG_CTL)
 			continue;
@@ -291,8 +295,7 @@ int	Datagram_GetMessage (qsocket_t *sock)
 			if (sequence < sock->unreliableReceiveSequence)
 			{
 				Con_DPrintf("Got a stale datagram\n");
-				ret = 0;
-				break;
+				continue;
 			}
 			if (sequence != sock->unreliableReceiveSequence)
 			{
@@ -329,10 +332,10 @@ int	Datagram_GetMessage (qsocket_t *sock)
 				Con_DPrintf("Duplicate ACK received\n");
 				continue;
 			}
-			sock->sendMessageLength -= MAX_DATAGRAM;
+			sock->sendMessageLength -= PSP_RELIABLE_PAYLOAD;
 			if (sock->sendMessageLength > 0)
 			{
-				Q_memcpy(sock->sendMessage, sock->sendMessage+MAX_DATAGRAM, sock->sendMessageLength);
+				memmove (sock->sendMessage, sock->sendMessage + PSP_RELIABLE_PAYLOAD, sock->sendMessageLength);
 				sock->sendNext = true;
 			}
 			else
@@ -357,6 +360,8 @@ int	Datagram_GetMessage (qsocket_t *sock)
 			sock->receiveSequence++;
 
 			length -= NET_HEADERSIZE;
+			if (length > NET_MAXMESSAGE - sock->receiveMessageLength)
+				return -1;
 
 			if (flags & NETFLAG_EOM)
 			{
@@ -375,8 +380,17 @@ int	Datagram_GetMessage (qsocket_t *sock)
 		}
 	}
 
+	// Read pending ACKs before deciding whether to retransmit.
 	if (sock->sendNext)
-		SendMessageNext (sock);
+	{
+		if (SendMessageNext (sock) == -1)
+			return -1;
+	}
+	else if (!sock->canSend && net_time - sock->lastSendTime >= 0.25 * (1 << sock->reliableRetries))
+	{
+		if (ReSendMessage (sock) == -1)
+			return -1;
+	}
 
 	return ret;
 }
@@ -384,7 +398,7 @@ int	Datagram_GetMessage (qsocket_t *sock)
 
 void PrintStats(qsocket_t *s)
 {
-	Con_Printf("canSend = %4u   \n", s->canSend);
+	Con_Printf("%s: canSend = %u, reliable bytes pending = %d\n", s->address, s->canSend, s->sendMessageLength);
 	Con_Printf("sendSeq = %4u   ", s->sendSequence);
 	Con_Printf("recvSeq = %4u   \n", s->receiveSequence);
 	Con_Printf("\n");
@@ -676,40 +690,37 @@ JustDoIt:
 }
 
 
-int Datagram_Init ()
+int Datagram_Init (void)
 {
-	int i;
-	int csock;
+	int driver = net_driver_to_use;
+	int socket;
 
 	myDriverLevel = net_driverlevel;
-	if(!host_initialized)
+	if (!host_initialized)
+	{
 		Cmd_AddCommand ("net_stats", NET_Stats_f);
-
-	if (COM_CheckParm("-nolan"))
-		return -1;
-	//0 for Infrastructure
-	//1 for adhoc for net_driver_to_use
-	i = net_driver_to_use;//for (i = 0; i < net_numlandrivers; i++)
-	{
-		csock = net_landrivers[i].Init ();
-		if (csock == -1)
-		{
-			return 0;
-		}	//continue;
-
-		net_landrivers[i].initialized = true;
-		net_landrivers[i].controlSock = csock;
-	}
-
-	if(!host_initialized)
-	{
 		Cmd_AddCommand ("test", Test_f);
 		Cmd_AddCommand ("test2", Test2_f);
 	}
 
+	if (COM_CheckParm("-nolan"))
+		return -1;
+
+	if (driver < 0)
+	{
+		if (!COM_CheckParm("-listen") && !COM_CheckParm("+connect"))
+			return 0;
+		driver = 0;
+	}
+
+	socket = net_landrivers[driver].Init ();
+	if (socket >= 0)
+	{
+		net_landrivers[driver].initialized = true;
+		net_landrivers[driver].controlSock = socket;
+	}
 	return 0;
 }
-
 
 void Datagram_Shutdown (void)
 {
@@ -728,6 +739,28 @@ void Datagram_Shutdown (void)
 	}
 }
 
+
+int NET_SetAdhoc (qboolean adhoc, qboolean hosting)
+{
+	int driver = adhoc ? 1 : 0;
+	int previous = net_driverlevel;
+
+	(void)hosting;
+	if (sv.active || cls.state == ca_connected || slistInProgress)
+		return -1;
+
+	if (!net_landrivers[driver].initialized || (adhoc && !NET_PSPAdhocHealthy ()))
+	{
+		NET_RoomClose ();
+		Datagram_Shutdown ();
+		net_driver_to_use = driver;
+		net_driverlevel = 1;
+		Datagram_Init ();
+		net_driverlevel = previous;
+	}
+
+	return net_landrivers[driver].initialized ? 1 : -1;
+}
 
 void Datagram_Close (qsocket_t *sock)
 {
@@ -766,6 +799,8 @@ static qsocket_t *_Datagram_CheckNewConnections (void)
 
 	len = dfunc.Read (acceptsock, net_message.data, net_message.maxsize, &clientaddr);
 	if (len < sizeof(int))
+		return NULL;
+	if (NET_RoomAnswerQuery (&dfunc, acceptsock, net_message.data, len, &clientaddr))
 		return NULL;
 	net_message.cursize = len;
 
@@ -890,10 +925,10 @@ static qsocket_t *_Datagram_CheckNewConnections (void)
 		if (s->driver != net_driverlevel)
 			continue;
 		ret = dfunc.AddrCompare(&clientaddr, &s->addr);
-		if (ret >= 0)
+		if (ret == 0)
 		{
-			// is this a duplicate connection reqeust?
-			if (ret == 0 && net_time - s->connecttime < 2.0)
+			// is this a duplicate connection request?
+			if (net_time - s->connecttime < 2.0)
 			{
 				// yes, so send a duplicate reply
 				SZ_Clear(&net_message);
@@ -915,7 +950,7 @@ static qsocket_t *_Datagram_CheckNewConnections (void)
 	}
 
 	// allocate a QSocket
-	sock = NET_NewQSocket ();
+	sock = SV_FreeClientSlot () >= 0 ? NET_NewQSocket () : NULL;
 	if (sock == NULL)
 	{
 		// no room; try to let him know
@@ -1041,8 +1076,8 @@ static void _Datagram_SearchForHosts (qboolean xmit)
 
 		// add it
 		hostCacheCount++;
-		Q_strcpy(hostcache[n].name, MSG_ReadString());
-		Q_strcpy(hostcache[n].map, MSG_ReadString());
+		snprintf (hostcache[n].name, sizeof(hostcache[n].name), "%s", MSG_ReadString ());
+		snprintf (hostcache[n].map, sizeof(hostcache[n].map), "%s", MSG_ReadString ());
 		hostcache[n].users = MSG_ReadByte();
 		hostcache[n].maxusers = MSG_ReadByte();
 		if (MSG_ReadByte() != NET_PROTOCOL_VERSION)

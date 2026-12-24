@@ -977,7 +977,7 @@ void R_DrawTransparentAliasModel(entity_t *entity)
 
 void R_DrawEntitiesOnList(void)
 {
-    render_entity_batch_t batches[MAX_VISEDICTS];
+    static render_entity_batch_t batches[MAX_VISEDICTS];
     int i, count = 0, partial = 0;
     extern int zombie_skins[NUM_ZOMBIE_SKINS];
 

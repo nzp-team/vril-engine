@@ -41,6 +41,10 @@ static image_t 	lscreen_image;
 static char lscreen_path[MAX_OSPATH];
 static char lscreen_identifier[64];
 static int lscreen_format;
+static char loading_map[MAX_QPATH];
+static char loading_title[MAX_QPATH];
+static char loading_mode[24];
+static qboolean loading_solo;
 static qboolean loading_waiting_for_input;
 static qboolean loading_spawn_released;
 static qboolean loading_precache_complete;
@@ -161,6 +165,9 @@ static qboolean LoadingScreen_ReadyToContinue(void)
 
 static char *LoadingScreen_GameModeName(void)
 {
+	if (loading_mode[0])
+		return loading_mode;
+
 	switch ((int)sv_gamemode.value)
 	{
 		case 0: return "CLASSIC";
@@ -238,14 +245,21 @@ static void LoadingScreen_DrawSkipPrompt(double elapsed)
 	Draw_ColoredString(prompt_x + press_width + middle_width + gap, prompt_y, " to skip", 255, 255, 255, alpha, vid.scale);
 }
 
-void LoadingScreen_Begin(const char *map_name)
+void LoadingScreen_Begin(const char *map_name, const char *map_title, const char *mode, qboolean wait_for_input)
 {
+	loadingScreen = 0;
 	LoadingScreen_ClearProgress();
+	snprintf (loading_map, sizeof(loading_map), "%s", map_name);
+	snprintf (loading_title, sizeof(loading_title), "%s", map_title ? map_title : "");
+	snprintf (loading_mode, sizeof(loading_mode), "%s", mode ? mode : "");
+	map_loadname = loading_map;
+	map_loadname_pretty = loading_title[0] ? loading_title : NULL;
+	loading_solo = wait_for_input;
 	loadingScreen = 1;
 	loadscreeninit = false;
 	lscreen_image = -1;
 	lscreen_identifier[0] = '\0';
-	loading_waiting_for_input = menu_is_solo;
+	loading_waiting_for_input = loading_solo;
 	loading_spawn_released = false;
 	loading_precache_complete = false;
 	loading_skip_key = -1;
@@ -283,7 +297,7 @@ void LoadingScreen_MarkPrecacheComplete(void)
 
 qboolean LoadingScreen_ShouldWaitForSpawn(void)
 {
-	if (!loadingScreen || !menu_is_solo || loading_spawn_released)
+	if (!loadingScreen || !loading_solo || loading_spawn_released)
 		return false;
 
 	loading_waiting_for_input = true;
@@ -348,7 +362,7 @@ void Menu_DrawLoadScreen (void)
 		return;
 	}
 	
-	if (!con_forcedup && !loading_waiting_for_input) {
+	if (!con_forcedup && !loading_waiting_for_input && !cl.match_loading) {
 	    return;
 	}
 
@@ -385,7 +399,12 @@ void Menu_DrawLoadScreen (void)
 			Draw_ColoredString(vid.width/2 - (getTextWidth(loadinglinetext, vid.scale)/2), vid.height - (4 * vid.scale) - (_CHAR_HEIGHT * vid.scale), loadinglinetext, 255, 255, 255, 255, vid.scale);
 		}
 
-		if (loading_waiting_for_input && LoadingScreen_ReadyToContinue())
+		if (cl.match_loading && cls.signon == SIGNONS)
+		{
+			char *waiting = "WAITING FOR PLAYERS";
+			Draw_ColoredString((vid.width - getTextWidth(waiting, vid.scale)) / 2, vid.height - 30 * vid.scale, waiting, 255, 255, 0, 255, vid.scale);
+		}
+		else if (loading_waiting_for_input && LoadingScreen_ReadyToContinue())
 			LoadingScreen_DrawSkipPrompt(elapsed);
 	}
 }

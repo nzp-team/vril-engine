@@ -123,9 +123,18 @@ UDP_Shutdown(void)
 int
 UDP_CheckNewConnections(void)
 {
-    unsigned long bytes = 0;
+    fd_set sockets;
+    struct timeval timeout = { 0, 0 };
 
-    return accept_socket >= 0 && lwip_ioctl(accept_socket, FIONREAD, &bytes) == 0 && bytes ? accept_socket : -1;
+    if (accept_socket < 0)
+        return -1;
+
+    FD_ZERO(&sockets);
+    FD_SET(accept_socket, &sockets);
+    if (lwip_select(accept_socket + 1, &sockets, NULL, NULL, &timeout) <= 0)
+        return -1;
+
+    return accept_socket;
 }
 
 int

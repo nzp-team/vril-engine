@@ -20,6 +20,10 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 // host.c -- coordinates spawning and killing of local servers
 
 #include "nzportable_def.h"
+#include "menu/menu_defs.h"
+#ifdef MENU_COOPERATIVE
+#include "coop_room.h"
+#endif
 
 #ifdef PLATFORM_SDL
 extern qboolean sdl_running;
@@ -103,6 +107,9 @@ void Host_EndGame (char *message, ...)
 {
 	va_list		argptr;
 	char		string[1024];
+#ifdef MENU_COOPERATIVE
+	qboolean loading_remote = !sv.active && !cls.demoplayback && cls.state == ca_connected && LoadingScreen_IsActive ();
+#endif
 
 	va_start (argptr,message);
 	vsprintf (string,message,argptr);
@@ -120,6 +127,10 @@ void Host_EndGame (char *message, ...)
 	else
 		CL_Disconnect ();
 
+#ifdef MENU_COOPERATIVE
+	if (loading_remote)
+		Menu_CoopLaunchFailed ("The host disconnected while loading.");
+#endif
     Clear_LoadingFill ();
 
 	longjmp (host_abortserver, 1);
@@ -192,8 +203,8 @@ void	Host_FindMaxClients (void)
 		svs.maxclients = MAX_SCOREBOARD;
 
 	svs.maxclientslimit = svs.maxclients;
-	if (svs.maxclientslimit < 4)
-		svs.maxclientslimit = 4;
+	if (svs.maxclientslimit < MAX_SQUAD_PLAYERS)
+		svs.maxclientslimit = MAX_SQUAD_PLAYERS;
 	svs.clients = Hunk_AllocName (svs.maxclientslimit*sizeof(client_t), "clients");
 
 	if (svs.maxclients > 1)
@@ -317,7 +328,7 @@ void SV_BroadcastPrintf (char *fmt, ...)
 	va_end (argptr);
 
 	for (i=0 ; i<svs.maxclients ; i++)
-		if (svs.clients[i].active && svs.clients[i].spawned)
+		if (svs.clients[i].active && svs.clients[i].spawned && !svs.clients[i].fake)
 		{
 			MSG_WriteByte (&svs.clients[i].message, svc_print);
 			MSG_WriteString (&svs.clients[i].message, string);
@@ -358,6 +369,16 @@ void SV_DropClient (qboolean crash)
 	int		i;
 	client_t *client;
 
+	if (host_client->fake)
+	{
+		SV_RemoveBot(host_client->edict);
+		return;
+	}
+
+#ifdef MENU_COOPERATIVE
+	NET_RoomClientDropped (host_client);
+#endif
+
 	if (!crash)
 	{
 		// send any final messages (don't check for errors)
@@ -387,7 +408,6 @@ void SV_DropClient (qboolean crash)
 // free the client (the body stays around)
 	host_client->active = false;
 	host_client->name[0] = 0;
-	host_client->old_points = -999999;
 	host_client->old_kills = -999999;
 	host_client->old_headshots = -999999;
 	host_client->old_downs = -999999;
@@ -444,7 +464,7 @@ void Host_ShutdownServer(qboolean crash)
 		count = 0;
 		for (i=0, host_client = svs.clients ; i<svs.maxclients ; i++, host_client++)
 		{
-			if (host_client->active && host_client->message.cursize)
+			if (host_client->active && !host_client->fake && host_client->message.cursize)
 			{
 				if (NET_CanSendMessage (host_client->netconnection))
 				{
@@ -603,6 +623,12 @@ Host_ServerFrame
 */
 void Host_ServerFrame (void)
 {
+#ifdef MENU_COOPERATIVE
+	qboolean loading_room = NET_RoomHoldGame () || NET_RoomInLobby ();
+#else
+	qboolean loading_room = false;
+#endif
+
 // run the world state
 	pr_global_struct->frametime = host_frametime;
 
@@ -611,13 +637,20 @@ void Host_ServerFrame (void)
 
 // check for new clients
 	SV_CheckForNewClients ();
+	SV_UpdatePause ();
+
+	if (sv.gameover_requested)
+	{
+		sv.gameover_requested = false;
+		PR_HostGameOver ();
+	}
 
 // read client messages
 	SV_RunClients ();
 
 // move things around and think
 // always pause in single player if in console or menus
-	if (!sv.paused && !LoadingScreen_IsWaiting() && (svs.maxclients > 1 || key_dest == key_game || Test_Pathfind_Active()) )
+	if (!sv.paused && !SV_MenuPaused () && !loading_room && !LoadingScreen_IsWaiting() && (svs.maxclients > 1 || key_dest == key_game || Test_Pathfind_Active()) )
 		SV_Physics ();
 
 // send all messages to the clients
@@ -670,6 +703,9 @@ void _Host_Frame (float time)
 #endif
 
 	NET_Poll();
+#ifdef MENU_COOPERATIVE
+	NET_RoomPoll ();
+#endif
 
 // if running the server locally, make intentions now
 	if (sv.active)
@@ -970,6 +1006,11 @@ void Host_Shutdown(void)
 		return;
 	}
 	isdown = true;
+#ifdef MENU_COOPERATIVE
+	if (cls.state == ca_connected && !sv.active)
+		CL_Disconnect ();
+	NET_RoomClose ();
+#endif
 	AssetCache_Shutdown();
 
 // keep Con_Printf from trying to update the screen
