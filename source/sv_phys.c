@@ -2060,7 +2060,7 @@ void SV_Physics (void)
 		}
 		if (passive)
 			SV_RunThink(ent);
-		else if (i > 0 && i <= svs.maxclients)
+		else if (i > 0 && i <= svs.maxclientslimit && !svs.clients[i - 1].fake)
 			SV_Physics_Client (ent, i);
 		else if (ent->v.movetype == MOVETYPE_PUSH)
 			SV_Physics_Pusher (ent);

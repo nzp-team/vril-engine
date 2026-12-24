@@ -423,6 +423,11 @@ qboolean Menu_IsButtonHovered (int button_index)
 
 void Menu_KeyInput (int key)
 {
+#ifdef MENU_COOPERATIVE
+	if (Menu_CoopNameKey (key))
+		return;
+#endif
+
 	if (in_bind) {
 		Menu_WaitForKeybind (key);
 		return;
@@ -457,6 +462,12 @@ void Menu_KeyInput (int key)
 
 	if(key == MENU_KEY_BACK || key == K_ESCAPE ||
 		(key == K_START && key_dest == key_menu_pause)) {
+		if ((m_state == m_stockmaps || m_state == m_custommaps) && Menu_LobbyReturnFromMaps ())
+			return;
+#ifdef MENU_COOPERATIVE
+		if (Menu_CoopBack ())
+			return;
+#endif
 		if (m_state == m_pause && menu_paus_submenu == 0)
 			Menu_Resume();
 		else

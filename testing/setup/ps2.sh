@@ -81,6 +81,17 @@ function write_test_setup()
 	mcopy -o -i "${working_dir}/usb.img" "$(test_game_path)/setup.ini" ::/APPS/NZPORTABLE/setup.ini
 }
 
+function enable_ethernet()
+{
+	cat >> "${working_dir}/PCSX2/inis/PCSX2.ini" <<CONFIG
+[DEV9/Eth]
+EthEnable = true
+EthApi = PCAP Switched
+EthDevice = ${1}x
+InterceptDHCP = false
+CONFIG
+}
+
 function run_nzportable()
 {
 	echo "bash ${testing_dir_path}/setup/utils/run-pcsx2.sh ${TIMEOUT} ${working_dir} ${EMULATOR_BIN}"

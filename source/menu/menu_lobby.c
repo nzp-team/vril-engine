@@ -18,6 +18,10 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 */
 #include "../nzportable_def.h"
 #include "menu_defs.h"
+#ifdef MENU_COOPERATIVE
+#include "../coop_room.h"
+#include "../net_adhoc.h"
+#endif
 
 //=============================================================================
 /* LOBBY MENU */
@@ -27,8 +31,6 @@ int             support_gamesettings;
 float           menu_lobby_countdown = 0;
 float           menu_lobby_last;
 
-char            game_starting[64];
-
 char*			gamemode;
 char*			difficulty;
 char			startround[8];
@@ -37,56 +39,39 @@ char*			headshotonly;
 char*			fastrounds;
 char			hordesize[8];
 
+char *Menu_GameModeName (int mode)
+{
+    static char *names[] = {"CLASSIC", "GRIEF", "GUN GAME", "HARDCORE", "WILD WEST", "STICKS & STONES", "FEVER"};
+
+    if (mode < 0 || mode >= (int)(sizeof(names) / sizeof(names[0])))
+        return "Unknown";
+    return names[mode];
+}
+
+char *Menu_DifficultyName (int difficulty)
+{
+    static char *names[] = {"NORMAL", "EASY", "HARD", "NIGHTMARE"};
+
+    if (difficulty < 0 || difficulty >= (int)(sizeof(names) / sizeof(names[0])))
+        return "Unknown";
+    return names[difficulty];
+}
+
 void Menu_Lobby_SetStrings (void)
 {
-    switch ((int)sv_gamemode.value) {
-        case 0:
-            gamemode = "CLASSIC";
-            break;
-        case 1:
-            gamemode = "GRIEF";
-            break;
-        case 2:
-            gamemode = "GUN GAME";
-            break;
-        case 3:
-            gamemode = "HARDCORE";
-            break;
-        case 4:
-            gamemode = "WILD WEST";
-            break;
-        case 5:
-            gamemode = "STICKS & STONES";
-            break;
-        case 6:
-            gamemode = "FEVER";
-            break;
-        default:
-            gamemode = "???";
-            break;
-    }
+    int round_value;
+#ifdef MENU_COOPERATIVE
+    char bot_count[8];
+    const char *values[COOP_SETTING_COUNT];
+#endif
 
-    switch ((int)sv_difficulty.value) {
-        case 0:
-            difficulty = "NORMAL";
-            break;
-        case 1:
-            difficulty = "EASY";
-            break;
-        case 2:
-            difficulty = "HARD";
-            break;
-        case 3:
-            difficulty = "NIGHTMARE";
-            break;
-        default:
-            difficulty = "???";
-            break;
-    }
+    gamemode = Menu_GameModeName (sv_gamemode.value);
+    difficulty = Menu_DifficultyName (sv_difficulty.value);
 
-    int round_value = (int)sv_startround.value;
-    if (round_value == 0) round_value = 1;
-    sprintf (startround, "%i", round_value);
+    round_value = (int)sv_startround.value;
+    if (round_value == 0)
+        round_value = 1;
+    snprintf (startround, sizeof(startround), "%i", round_value);
 
     if ((int)sv_magic.value == 1) { 
         magic = "ENABLED";
@@ -106,7 +91,22 @@ void Menu_Lobby_SetStrings (void)
         fastrounds = "DISABLED";
     }
 
-    sprintf(hordesize, "%i", (int)sv_maxai.value);
+    snprintf (hordesize, sizeof(hordesize), "%i", (int)sv_maxai.value);
+
+#ifdef MENU_COOPERATIVE
+    if (!menu_is_solo) {
+        snprintf (bot_count, sizeof(bot_count), "%i", CLAMP(0, (int)sv_botcount.value, MAX_SQUAD_PLAYERS - 1));
+        values[COOP_SETTING_MODE] = gamemode;
+        values[COOP_SETTING_DIFFICULTY] = difficulty;
+        values[COOP_SETTING_START_ROUND] = startround;
+        values[COOP_SETTING_MAGIC] = magic;
+        values[COOP_SETTING_HEADSHOTS] = headshotonly;
+        values[COOP_SETTING_HORDE_SIZE] = hordesize;
+        values[COOP_SETTING_FAST_ROUNDS] = fastrounds;
+        values[COOP_SETTING_BOTS] = bot_count;
+        NET_RoomSetSettings (values);
+    }
+#endif
 }
 
 void Menu_Lobby_StopCountdown (void)
@@ -114,6 +114,19 @@ void Menu_Lobby_StopCountdown (void)
     Menu_ResetMenuButtons();
     menu_lobby_countdown = 0;
     menu_lobby_last = 0;
+#ifdef MENU_COOPERATIVE
+    if (!menu_is_solo)
+        NET_RoomCancelCountdown ();
+#endif
+}
+
+void Menu_Lobby_CountdownSound (float remaining)
+{
+    int seconds = (int)ceilf(remaining);
+
+    if (seconds > 0 && seconds != menu_lobby_last)
+        Menu_SetSound (MENU_SND_BEEP);
+    menu_lobby_last = seconds;
 }
 
 void Menu_Lobby_SetCountdown (void)
@@ -121,7 +134,14 @@ void Menu_Lobby_SetCountdown (void)
     Menu_ResetMenuButtons();
     Menu_SetSound(MENU_SND_ENTER);
 
-    if (menu_lobby_countdown == 0) {    
+#ifdef MENU_COOPERATIVE
+    if (!menu_is_solo) {
+        NET_RoomStart ();
+        return;
+    }
+#endif
+
+    if (menu_lobby_countdown == 0) {
         menu_lobby_countdown = Sys_FloatTime() + 6;
         menu_lobby_last = 0;
     } else {
@@ -129,9 +149,25 @@ void Menu_Lobby_SetCountdown (void)
     } 
 }
 
-void Menu_Lobby_SetBack (void)
+static qboolean lobby_changing_map;
+
+qboolean Menu_LobbyReturnFromMaps (void)
+{
+    if (!lobby_changing_map)
+        return false;
+
+    Menu_Lobby_Set ();
+    return true;
+}
+
+static void Menu_Lobby_ChangeMap (void)
 {
     Menu_Lobby_StopCountdown();
+    lobby_changing_map = true;
+#ifdef MENU_COOPERATIVE
+    if (!menu_is_solo && !NET_RoomInLobby ())
+        NET_RoomSetMap ("");
+#endif
 
     if (Menu_IsStockMap(current_selected_bsp)) {
         Menu_StockMaps_Set();
@@ -140,11 +176,30 @@ void Menu_Lobby_SetBack (void)
     }
 }
 
+void Menu_Lobby_SetBack (void)
+{
+    Menu_Lobby_StopCountdown();
+#ifdef MENU_COOPERATIVE
+    if (!menu_is_solo) {
+        if (cls.state == ca_connected)
+            CL_Disconnect_f ();
+        Menu_CoopNetwork_Set ();
+        return;
+    }
+#endif
+    Menu_Main_Set ();
+}
+
 void Menu_Lobby_Set (void)
 {
+    lobby_changing_map = false;
     Menu_ResetMenuButtons();
 
     Menu_Lobby_SetStrings();
+#ifdef MENU_COOPERATIVE
+    if (!menu_is_solo)
+        NET_RoomSetMap (current_selected_bsp);
+#endif
 
     support_gamesettings = Menu_UserMapSupportsGameSettings(current_selected_bsp);
 
@@ -155,8 +210,27 @@ void Menu_Lobby_Set (void)
 	m_state = m_lobby;
 }
 
+void Menu_SoloReturnToLobby (const char *map)
+{
+    static char lobby_map[MAX_QPATH];
+
+    Q_strlcpy (lobby_map, map, sizeof(lobby_map));
+    CL_Disconnect_f ();
+    menu_is_solo = true;
+    current_selected_bsp = lobby_map;
+    Menu_Lobby_StopCountdown ();
+    Menu_Lobby_Set ();
+}
+
 void Menu_Lobby_Draw (void)
 {
+    float lobby_delta = menu_lobby_countdown ? menu_lobby_countdown - (float)Sys_FloatTime() : 0;
+
+#ifdef MENU_COOPERATIVE
+    if (!menu_is_solo)
+        lobby_delta = NET_RoomCountdown ();
+#endif
+
     // Background
 	Menu_DrawCustomBackground (true);
     // Title
@@ -164,43 +238,34 @@ void Menu_Lobby_Draw (void)
     // Map panel makes the background darker
     Menu_DrawMapPanel();
 
-    if (menu_lobby_countdown == 0) {
-        Menu_DrawButton (1, 0, "START GAME", "Face the Horde!", Menu_Lobby_SetCountdown);    
+    if (lobby_delta <= 0) {
+#ifdef MENU_COOPERATIVE
+        char *error = NET_RoomError ();
+        Menu_DrawButton (1, 0, "START GAME", error ? error : "Face the Horde!", Menu_Lobby_SetCountdown);
+#else
+        Menu_DrawButton (1, 0, "START GAME", "Face the Horde!", Menu_Lobby_SetCountdown);
+#endif
     } else {
         Menu_DrawButton (1, 0, "CANCEL", "..Take it back!", Menu_Lobby_StopCountdown);
     }
 
-    if (support_gamesettings) {
-        Menu_DrawButton(2, 1, "GAME SETTINGS", "Adjust Gameplay Options.", Menu_GameSettings_Set);
+    if (lobby_delta > 0) {
+        Menu_DrawGreyButton (2, "CHANGE MAP");
+        Menu_DrawGreyButton (3, "GAME SETTINGS");
     } else {
-        Menu_DrawGreyButton(2, "NOT SUPPORTED");
+        Menu_DrawButton (2, 1, "CHANGE MAP", "Choose a different map.", Menu_Lobby_ChangeMap);
+        if (support_gamesettings)
+            Menu_DrawButton (3, 2, "GAME SETTINGS", "Adjust Gameplay Options.", Menu_GameSettings_Set);
+        else
+            Menu_DrawGreyButton (3, "GAME SETTINGS");
     }
 
-    Menu_DrawButton (-1, 2, "BACK", "Return to Map Selection.", Menu_Lobby_SetBack);
+    Menu_DrawButton (4, 3, "BACK", "Leave the lobby.", Menu_Lobby_SetBack);
 
-    Menu_DrawLobbyInfo (current_selected_bsp, gamemode, difficulty, startround, magic, headshotonly, fastrounds, hordesize);
+    Menu_DrawLobbyInfo (current_selected_bsp, gamemode, difficulty, startround, magic, headshotonly, fastrounds, hordesize, lobby_delta);
 
-    float lobby_delta = menu_lobby_countdown - (float)Sys_FloatTime();
-    sprintf(game_starting, "Game Starting In..  %i", (int)lobby_delta);
-    if (lobby_delta > 0) {
-        int image_width = (UI_Width()/3)/vid.scale;
-        int image_height = (vid.height/3)/vid.scale;
-        int map_region_center = 150 + ((((UI_Width()/vid.scale)-150)/2)+2);
-        int x_pos = map_region_center;
-        int y_pos = big_bar_height + small_bar_height + image_height;
-
-        UI_SetAlignment (UI_ANCHOR_LEFT, UI_ANCHOR_BOTTOM);
-        Menu_DrawStringCentered(x_pos*vid.scale, y_pos, game_starting, 255, 255, 255, 255);
-
-        // Countdown bar
-        Menu_DrawFill(x_pos, y_pos - (_CHAR_HEIGHT+2), ((float)(image_width*vid.scale)*(lobby_delta/(UI_Width()/60))/2), (vid.height/vid.scale)/36, 136, 136*(lobby_delta/(UI_Width()/60)), 136*(lobby_delta/(UI_Width()/60)), 230);
-        Menu_DrawFill(x_pos, y_pos - (_CHAR_HEIGHT+2), -((float)(image_width*vid.scale)*(lobby_delta/(UI_Width()/60))/2), (vid.height/vid.scale)/36, 136, 136*(lobby_delta/(UI_Width()/60)), 136*(lobby_delta/(UI_Width()/60)), 230);
-
-        if (menu_lobby_last != floorf(lobby_delta)) {
-            Menu_SetSound(MENU_SND_BEEP);
-            menu_lobby_last = floorf(lobby_delta);
-        }
-    } else if (lobby_delta < 0 && menu_lobby_countdown != 0) {
+    Menu_Lobby_CountdownSound (lobby_delta);
+    if (menu_is_solo && lobby_delta <= 0 && menu_lobby_countdown != 0) {
         // Start a match!
         Menu_LoadMap(current_selected_bsp);
         Menu_Lobby_StopCountdown();

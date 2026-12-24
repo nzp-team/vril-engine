@@ -19,6 +19,9 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 */
 // sys.h -- non-portable functions
 
+#define PS2_GAME_PRIORITY 0x40
+#define PS2_NETWORK_GAME_PRIORITY 0x60
+
 //
 // file IO
 //

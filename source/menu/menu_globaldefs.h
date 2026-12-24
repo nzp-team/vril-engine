@@ -9,7 +9,7 @@ image_t Menu_GetConfirmIcon(void);
 // Load screens
 void Menu_DrawLoadScreen (void);
 extern qboolean loading_init;
-void LoadingScreen_Begin(const char *map_name);
+void LoadingScreen_Begin(const char *map_name, const char *map_title, const char *mode, qboolean wait_for_input);
 qboolean LoadingScreen_IsActive(void);
 qboolean LoadingScreen_IsWaiting(void);
 qboolean LoadingScreen_IntroComplete(void);

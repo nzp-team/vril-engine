@@ -20,10 +20,6 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 // protocol.h -- communications protocols
 
 #define	PROTOCOL_VERSION	20
-#define PROTOCOL_FIRE_SALE_STAT 18
-#define PROTOCOL_CHERRY_STATIC 17
-#define PROTOCOL_SHORT_PERKS 16
-#define PROTOCOL_LONG_PERKS 15
 
 // if the high bit of the servercmd is set, the low bits are fast update flags:
 #define	U_MOREBITS	(1<<0)
@@ -58,22 +54,31 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 
 #define	SU_VIEWHEIGHT	(1<<0)
-#define	SU_IDEALPITCH	(1<<1)
+#define	SU_AIMSNAP		(1<<1)
 #define	SU_PUNCH1		(1<<2)
 #define	SU_PUNCH2		(1<<3)
 #define	SU_PUNCH3		(1<<4)
 #define	SU_VELOCITY1	(1<<5)
 #define	SU_VELOCITY2	(1<<6)
 #define	SU_VELOCITY3	(1<<7)
-#define	SU_WEAPONSKIN	(1<<7)
+#define	SU_WEAPONSKIN	(1<<8)
 #define	SU_PERKS		(1<<9)
 #define	SU_ONGROUND		(1<<10)		// no data follows, the bit is it
 #define	SU_INWATER		(1<<11)		// no data follows, the bit is it
 #define	SU_WEAPONFRAME	(1<<12)
-#define	SU_WEAPON		(1<<14)
-#define	SU_PRIGRENADES	(1<<15)
-#define	SU_SECGRENADES	(1<<16)
+#define SU_FACINGENEMY  (1<<14)
+#define SU_FLASH        (1<<15)
 #define	SU_GRENADES		(1<<13)
+
+// clientdata extension byte
+#define VIEWDATA_METADATA  (1<<0)
+#define VIEWDATA_POWERUPS  (1<<1)
+#define VIEWDATA_PROGRESS  (1<<2)
+#define VIEWDATA_SECONDARY (1<<3)
+#define VIEWDATA_EFFECTS   (1<<4)
+#define VIEWDATA_GUNGAME   (1<<5)
+#define VIEWDATA_WIDE_SPEED (1<<6)
+#define VIEWDATA_WIDE_MODEL (1<<7)
 
 // a sound with no channel is a local only sound
 #define	SND_VOLUME		(1<<0)		// a byte
@@ -137,10 +142,10 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #define	svc_temp_entity		23
 
-#define	svc_setpause		24	// [byte] on / off
+#define	svc_setpause		24	// [byte] PAUSE_* flags
 #define	svc_signonnum		25	// [byte]  used for the signon sequence
 
-#define	svc_centerprint		26	// [string] to put in center of the screen
+#define	svc_centerprint		26	// [string] text
 
 #define	svc_spawnstaticsound	29	// [coord3] [short] samp [byte] vol [byte] aten
 
@@ -154,8 +159,8 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #define svc_weaponfire	    35
 #define svc_hitmark		    36
 #define	svc_skybox		    37	    // [string] skyname
-#define	svc_useprint		38	    // [string] to put in center of the screen
-#define	svc_updatekills		39	    // [string] to put in center of the screen
+#define	svc_useprint		38	    // [byte] index, [short] cost, [string] item
+#define	svc_updatekills		39	    // [byte] client slot, [short] kills
 #define	svc_limbupdate		40
 #define svc_fog				41		// [byte] start [byte] end [byte] red [byte] green [byte] blue [float] time
 #define	svc_bspdecal        42      // [string] name [byte] decal_size [coords] pos
@@ -184,7 +189,31 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #define svc_lockerweapon 62
 #define svc_inventory 63
 #define svc_progresslabel 64
-#define svc_gameovercamera 65	// [float] start, duration, origin, angles, velocity, angular velocity
+#define svc_gameovercamera 65  // [float] start, duration, origin, angles, velocity, angular velocity
+#define svc_playerstate   66  // [byte] scoreboard slot, [byte] state bits
+#define svc_chat          67  // [byte] player slot (255 for server), [byte] team, [string] name, [string] message
+#define svc_spectator     68  // [byte] client entity, [precise angles] view
+
+#define svc_matchloading  69  // [byte] waiting for the lobby players
+#define svc_cooplobby     70  // [byte] loading, [coop_room_info_t] roster and settings
+
+#define svc_playernotice  71  // [byte] type, [byte] duration, [string] name
+#define svc_entitybaselines 72 // [byte] count, repeated [byte] block [short] mask
+#define svc_submodelcrc    73  // [short] brush model layout checksum
+
+#define PLAYERNOTICE_CLEAR_REVIVE       0
+#define PLAYERNOTICE_DOWNED             1
+#define PLAYERNOTICE_BEING_REVIVED      2
+#define PLAYERNOTICE_REVIVING           3
+#define PLAYERNOTICE_GUNGAME_ADVANCE    4
+#define PLAYERNOTICE_GUNGAME_WIN        5
+
+#define ENTITY_BASELINE_BLOCK_SIZE 16
+
+#define CHAT_TEXT_SIZE 128
+
+#define PAUSE_ACTIVE  1
+#define PAUSE_ALLOWED 2
 
 // svc_inventory payload
 #define INVENTORY_MSG_LAYOUT         0
@@ -207,6 +236,9 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #define	clc_disconnect	2
 #define	clc_move		3			// [usercmd_t]
 #define	clc_stringcmd	4		// [string] message
+#define clc_matchready  5       // client has completed sign-on
+#define clc_platform    6       // [byte] platform
+#define clc_viewdata_ack 7       // [short] viewdata sequence
 
 // clc_move button bits
 #define MOVE_BUTTON_AIM          256
@@ -214,6 +246,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #define MOVE_OPTION_AUTO_SEMI    4096
 #define MOVE_OPTION_TOGGLE_ADS   8192
 #define MOVE_BUTTON_AIM_HOLD     16384
+#define MOVE_OPTION_AIMASSIST    32768
 
 #define HITMARK_NORMAL		0
 #define HITMARK_DEATH		1
@@ -241,3 +274,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #define TE_RAYSPLASHGREEN 	14
 #define TE_RAYSPLASHRED 	15
 #define TE_ELECTRIC_CHERRY 16
+
+#define PLAYERSTATE_DOWNED 1
+#define PLAYERSTATE_REVIVING 2
+#define PLAYERSTATE_SPECTATOR 4

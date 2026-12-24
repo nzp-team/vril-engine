@@ -18,6 +18,9 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 */
 #include "../nzportable_def.h"
 #include "menu_defs.h"
+#ifdef MENU_COOPERATIVE
+#include "../coop_room.h"
+#endif
 
 qboolean		menu_is_solo;
 
@@ -101,7 +104,7 @@ int Menu_UserMapSupportsGameSettings (char *bsp_name)
 	return 0;
 }
 
-int Menu_GetMapImage (char *bsp_name)
+int Menu_GetMapImage (const char *bsp_name)
 {
 	for (int i = 0; i < num_user_maps; i++) {
 		if (custom_maps[i].map_use_thumbnail) {
@@ -135,16 +138,20 @@ void Menu_LoadMap (char *selected_map)
 			break;
 	}
 
-	map_loadname = current_selected_bsp;
-    map_loadname_pretty = custom_maps[i].map_name_pretty;
-
 	key_dest = key_game;
 	if (sv.active) {
 		Cbuf_AddText ("disconnect\n");
 	}
-	snprintf (map_command, sizeof(map_command), "map %s\n", map_loadname);
+#ifdef MENU_COOPERATIVE
+	if (!menu_is_solo)
+		Menu_CoopHostCommands ();
+	else if (svs.maxclients > 1)
+		Cbuf_AddText ("maxplayers 1\n");
+#endif
+	snprintf (map_command, sizeof(map_command), "map %s\n", selected_map);
 	Cbuf_AddText (map_command);
-	LoadingScreen_Begin(map_loadname);
+	if (!LoadingScreen_IsActive ())
+		LoadingScreen_Begin (selected_map, i < num_user_maps ? custom_maps[i].map_name_pretty : NULL, NULL, menu_is_solo);
 }
 
 void Menu_ExitMap (void)
@@ -874,85 +881,158 @@ void Menu_DrawOptionKey (int order, char *current_bind)
 	}
 }
 
+static void Menu_FitLobbyLabel (char *label, size_t size, const char *text, int width)
+{
+	size_t length;
+
+	snprintf (label, size, "%s", text);
+	length = strlen(label);
+
+	while (length && getTextWidth(label, vid.scale) > width * vid.scale)
+		label[--length] = 0;
+}
+
+void Menu_DrawLobbyPlayers (int x, int y, int width, int bots)
+{
+	qboolean connected = cls.state == ca_connected && !cls.demoplayback && cl.score_slots;
+	const char *name;
+#ifdef MENU_COOPERATIVE
+	const coop_room_info_t *room = NET_RoomInfo ();
+	char *platform;
+	int platform_width;
+#endif
+	char label[MAX_SCOREBOARDNAME];
+	int i, slots, brightness;
+
+	Menu_DrawString (x, y, "PLAYERS", 255, 255, 0, 255, vid.scale, 0);
+	y += 13;
+
+	slots = menu_is_solo && !connected ? 1 + bots : MAX_SQUAD_PLAYERS;
+	for (i = 0; i < slots; i++, y += 10)
+	{
+		name = "OPEN";
+		brightness = 128;
+
+#ifdef MENU_COOPERATIVE
+		platform = NULL;
+		if (room)
+		{
+			if (room->players[i][0])
+			{
+				name = room->players[i];
+				platform = NET_RoomPlatformTag (room->platforms[i]);
+				brightness = 255;
+			}
+			else if (i >= slots - bots)
+				name = "BOT";
+		}
+		else
+#endif
+		if (connected && i < cl.score_slots && cl.scores[i].name[0])
+		{
+			name = cl.scores[i].name;
+			brightness = 255;
+		}
+		else if (!connected && i == 0)
+		{
+			name = cl_name.string;
+			brightness = 255;
+		}
+		else if (i >= slots - bots)
+			name = "BOT";
+
+#ifdef MENU_COOPERATIVE
+		if (platform)
+		{
+			platform_width = (int)ceilf(getTextWidth(platform, vid.scale) / vid.scale);
+			Menu_FitLobbyLabel (label, sizeof(label), name, width - platform_width);
+			Menu_DrawString (x, y, label, brightness, brightness, brightness, 255, vid.scale, 0);
+			Menu_DrawString (x + (int)ceilf(getTextWidth(label, vid.scale) / vid.scale), y, platform, 255, 0, 0, 255, vid.scale, 0);
+			continue;
+		}
+#endif
+		Menu_FitLobbyLabel (label, sizeof(label), name, width);
+		Menu_DrawString (x, y, label, brightness, brightness, brightness, 255, vid.scale, 0);
+	}
+}
+
 /*
 ======================
 Menu_DrawLobbyInfo
 ======================
 */
-void Menu_DrawLobbyInfo (char* bsp_name, char* info_gamemode, char* info_difficulty, char* info_startround, char* info_magic, char* info_headshotonly, char* info_fastrounds, char* info_hordesize)
+void Menu_DrawLobbyInfo (const char *bsp_name, const char *info_gamemode, const char *info_difficulty, const char *info_startround, const char *info_magic, const char *info_headshotonly, const char *info_fastrounds, const char *info_hordesize, float countdown)
 {
-	int texnum;
-	int	i;
+	char *labels[] = {"Game Mode", "Difficulty", "Start Round", "Magic", "Headshots Only", "Horde Size", "Fast Rounds", "Bots"};
+	char bot_count[8];
+	char label[64];
+	const char *values[] = {info_gamemode, info_difficulty, info_startround, info_magic, info_headshotonly, info_hordesize, info_fastrounds, bot_count};
+	const char *map_name = bsp_name;
+	int bots, panel_left, panel_right, top, image_x, image_y, image_width, image_height, image;
+	int settings_y, column_width, center, x, y, bar_width, i;
 
-	int image_width = (UI_Width()/3);
-	int image_height = (vid.height/3);
+	bots = CLAMP(0, (int)sv_botcount.value, MAX_SQUAD_PLAYERS - 1);
+#ifdef MENU_COOPERATIVE
+	if (NET_RoomWaiting () && NET_RoomInfo ())
+		bots = CLAMP(0, atoi(NET_RoomInfo()->settings[COOP_SETTING_BOTS]), MAX_SQUAD_PLAYERS - 1);
+#endif
+	snprintf (bot_count, sizeof(bot_count), "%i", bots);
 
-	int map_region_center = (150 + (((UI_Width()-150)/2)+2));
-	int image_x_pos = map_region_center - ((image_width/vid.scale)/2);
-	int image_y_pos = big_bar_height + small_bar_height + (_CHAR_HEIGHT*2) + (image_height/vid.scale);
+	panel_left = 160;
+	panel_right = UI_Width() / vid.scale - 10;
+	top = big_bar_height + small_bar_height + 6;
+	image_x = 12;
+	image_width = 128;
+	image_height = 72;
+	image_y = vid.height / vid.scale - big_bar_height - small_bar_height - image_height - 10;
+	settings_y = vid.height / vid.scale - (big_bar_height + small_bar_height) - 84;
+	column_width = (panel_right - panel_left) / 2;
+	if (getTextWidth(labels[4], vid.scale) > (column_width - 4) * vid.scale)
+		labels[4] = "Headshots";
 
-	int left_column_x = map_region_center - ((image_width/vid.scale)/2) + (20*vid.scale);
-	int left_column_y = 30*vid.scale;
-
-	int y_offset = 10*vid.scale;
-	int y_newline = 25*vid.scale;
-	int x_newline = image_width/1.33;
-
-	int line_x = map_region_center - ((image_width/vid.scale)/2) - 8;
-
-	texnum = Menu_GetMapImage (bsp_name);
-
-	for (i = 0; i < num_user_maps; i++) {
-		if (!strcmp(bsp_name, custom_maps[i].map_name)) 
+	for (i = 0; i < num_user_maps; i++)
+	{
+		if (!strcmp(bsp_name, custom_maps[i].map_name))
+		{
+			map_name = custom_maps[i].map_name_pretty;
 			break;
+		}
 	}
 
-	// Set anchor for game settings display
 	UI_SetAlignment (UI_ANCHOR_LEFT, UI_ANCHOR_TOP);
-	// Game Mode
-	Menu_DrawStringCentered (left_column_x, left_column_y, "Game Mode", 255, 255, 255, 255);
-	Menu_DrawStringCentered (left_column_x, left_column_y + y_offset, info_gamemode, 255, 255, 0, 255);
-	Menu_DrawFill (line_x/vid.scale, (left_column_y + (y_offset*2))/vid.scale, 55, (small_bar_height/2), 130, 130, 130, 255);
+	Menu_DrawLobbyPlayers (panel_left, top, panel_right - panel_left, bots);
 
-	// Difficulty
-	Menu_DrawStringCentered (left_column_x + x_newline, left_column_y, "Difficulty", 255, 255, 255, 255);
-	Menu_DrawStringCentered (left_column_x + x_newline, left_column_y + y_offset, info_difficulty, 255, 255, 0, 255);
-	Menu_DrawFill ((line_x + x_newline)/vid.scale, (left_column_y + (y_offset*2))/vid.scale, 55, (small_bar_height/2), 130, 130, 130, 255);
+	image = Menu_GetMapImage (bsp_name);
+	if (image >= 0)
+	{
+		Menu_DrawPic (image_x, image_y, image, image_width, image_height);
+		Menu_DrawFill (image_x, image_y + image_height - 14, image_width, 14, 0, 0, 0, 160);
+		Menu_DrawMapBorder (image_x, image_y, image_width * vid.scale, image_height * vid.scale);
+		image_y += image_height - 11;
+	}
+	center = (image_x + image_width / 2) * vid.scale;
+	Menu_FitLobbyLabel (label, sizeof(label), map_name, image_width - 8);
+	Menu_DrawStringCentered (center, image_y * vid.scale, label, 255, 255, 0, 255);
 
-	// Start Round
-	Menu_DrawStringCentered (left_column_x, left_column_y + y_newline, "Start Round", 255, 255, 255, 255);
-	Menu_DrawStringCentered (left_column_x, left_column_y + y_offset + y_newline, info_startround, 255, 255, 0, 255);
-	Menu_DrawFill (line_x/vid.scale, (left_column_y + (y_offset*2) + y_newline)/vid.scale, 55, (small_bar_height/2), 130, 130, 130, 255);
+	if (countdown > 0)
+	{
+		y = 104;
+		Menu_DrawStringCentered (center, y * vid.scale, va("Starting in %i", (int)ceilf(countdown)), 255, 255, 255, 255);
+		bar_width = image_width * CLAMP(0.0f, countdown / 6.0f, 1.0f);
+		Menu_DrawFill (image_x, y + 9, bar_width, 2, 136, 0, 0, 230);
+	}
 
-	// Magic
-	Menu_DrawStringCentered (left_column_x + x_newline, left_column_y + y_newline, "Magic", 255, 255, 255, 255);
-	Menu_DrawStringCentered (left_column_x + x_newline, left_column_y + y_offset + y_newline, info_magic, 255, 255, 0, 255);
-	Menu_DrawFill ((line_x + x_newline)/vid.scale, (left_column_y + (y_offset*2) + y_newline)/vid.scale, 55, (small_bar_height/2), 130, 130, 130, 255);
+	for (i = 0; i < 8; i++)
+	{
+		x = panel_left + (i % 2) * column_width + column_width / 2;
+		y = settings_y + (i / 2) * 20;
 
-	// Headshots Only
-	Menu_DrawStringCentered (left_column_x, left_column_y + (y_newline*2), "Headshots Only", 255, 255, 255, 255);
-	Menu_DrawStringCentered (left_column_x, left_column_y + y_offset + (y_newline*2), info_headshotonly, 255, 255, 0, 255);
-	Menu_DrawFill (line_x/vid.scale, (left_column_y + (y_offset*2) + (y_newline*2))/vid.scale, 55, (small_bar_height/2), 130, 130, 130, 255);
-
-	// Horde Size
-	Menu_DrawStringCentered (left_column_x + x_newline, left_column_y + (y_newline*2), "Horde Size", 255, 255, 255, 255);
-	Menu_DrawStringCentered (left_column_x + x_newline, left_column_y + y_offset + (y_newline*2), info_hordesize, 255, 255, 0, 255);
-	Menu_DrawFill ((line_x + x_newline)/vid.scale, (left_column_y + (y_offset*2) + (y_newline*2))/vid.scale, 55, (small_bar_height/2), 130, 130, 130, 255);
-
-	// Fast Rounds
-	Menu_DrawStringCentered (left_column_x, left_column_y + (y_newline*3), "Fast Rounds", 255, 255, 255, 255);
-	Menu_DrawStringCentered (left_column_x, left_column_y + y_offset + (y_newline*3), info_fastrounds, 255, 255, 0, 255);
-	Menu_DrawFill (line_x/vid.scale, (left_column_y + (y_offset*2) + (y_newline*3))/vid.scale, 55, (small_bar_height/2), 130, 130, 130, 255);
-
-	// Draw Map picture and name
-	// Anchored to bottom of the screen
-	UI_SetAlignment (UI_ANCHOR_LEFT, UI_ANCHOR_BOTTOM);
-	// Draw map thumbnail picture
-	Menu_DrawPicStretch (image_x_pos, image_y_pos, texnum, image_width, image_height);
-	// Draw border around map image
-	Menu_DrawMapBorder (image_x_pos/vid.scale, image_y_pos, image_width, image_height);
-	// Map Name (Pretty)
-	Menu_DrawStringCentered (image_x_pos + (image_width/2), big_bar_height + small_bar_height + _CHAR_HEIGHT, custom_maps[i].map_name_pretty, 255, 255, 0, 255);
+		Menu_FitLobbyLabel (label, sizeof(label), labels[i], column_width - 4);
+		Menu_DrawStringCentered (x * vid.scale, y * vid.scale, label, 255, 255, 255, 255);
+		Menu_FitLobbyLabel (label, sizeof(label), values[i], column_width - 4);
+		Menu_DrawStringCentered (x * vid.scale, (y + 9) * vid.scale, label, 255, 255, 0, 255);
+		Menu_DrawFill (x - 27, y + 17, 55, small_bar_height / 2, 130, 130, 130, 255);
+	}
 }
 
 /*
@@ -1066,7 +1146,7 @@ void Menu_OSK_Key (int key)
 	}
 
 	if (key == MENU_KEY_CONFIRM) {
-		if (max_len > strlen(osk_buffer)) {
+		if (max_len > (int)strlen(osk_buffer)) {
 			char *selected_line = osk_text[osk_pos_y];
 			char selected_char[2];
 
@@ -1095,7 +1175,7 @@ static int Menu_OSK_LineLength (const char *text, int width)
 	char line[sizeof(osk_buffer)];
 	int length;
 
-	for (length = 0; text[length] && length < sizeof(line) - 1; length++) {
+	for (length = 0; text[length] && length < (int)sizeof(line) - 1; length++) {
 		line[length] = text[length];
 		line[length + 1] = '\0';
 		if (getTextWidth(line, 1) > width)

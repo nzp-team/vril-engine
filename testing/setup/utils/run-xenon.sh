@@ -18,12 +18,14 @@ pid=$!
 
 cleanup()
 {
+    local deadline=$((SECONDS + 5))
+
     kill -TERM -- "-${pid}" 2>/dev/null || true
-    (sleep 5; kill -KILL -- "-${pid}" 2>/dev/null || true) &
-    local killer=$!
+    while (( SECONDS < deadline )) && kill -0 -- "-${pid}" 2>/dev/null; do
+        sleep 0.1
+    done
+    kill -KILL -- "-${pid}" 2>/dev/null || true
     wait "$pid" 2>/dev/null || true
-    kill "$killer" 2>/dev/null || true
-    wait "$killer" 2>/dev/null || true
 }
 trap cleanup EXIT
 trap 'exit 130' INT

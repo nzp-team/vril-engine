@@ -365,6 +365,27 @@ NET_Connect
 int hostCacheCount = 0;
 hostcache_t hostcache[HOSTCACHESIZE];
 
+static qsocket_t *NET_ConnectDrivers (char *host, int numdrivers)
+{
+	qsocket_t *ret;
+
+	for (net_driverlevel=0 ; net_driverlevel<numdrivers; net_driverlevel++)
+	{
+		if (net_drivers[net_driverlevel].initialized == false)
+			continue;
+		ret = dfunc.Connect (host);
+		if (ret)
+			return ret;
+	}
+	return NULL;
+}
+
+qsocket_t *NET_ConnectAddress (char *address)
+{
+	SetNetTime ();
+	return NET_ConnectDrivers (address, net_numdrivers);
+}
+
 qsocket_t *NET_Connect (char *host)
 {
 	qsocket_t		*ret;
@@ -420,14 +441,9 @@ qsocket_t *NET_Connect (char *host)
 			}
 
 JustDoIt:
-	for (net_driverlevel=0 ; net_driverlevel<numdrivers; net_driverlevel++)
-	{
-		if (net_drivers[net_driverlevel].initialized == false)
-			continue;
-		ret = dfunc.Connect (host);
-		if (ret)
-			return ret;
-	}
+	ret = NET_ConnectDrivers (host, numdrivers);
+	if (ret)
+		return ret;
 
 	if (host)
 	{

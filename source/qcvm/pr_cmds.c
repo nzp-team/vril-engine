@@ -379,6 +379,7 @@ useprint(entity client, float index, float cost)
 void PF_useprint (void)
 {
 	client_t	*client;
+	const char	*touch;
 	int			entnum, index, cost;
 
 	entnum = G_EDICTNUM(OFS_PARM0);
@@ -394,9 +395,36 @@ void PF_useprint (void)
 
 	client = &svs.clients[entnum-1];
 
-	MSG_WriteByte (&client->message,svc_useprint);
-	MSG_WriteByte (&client->message,index);
-	MSG_WriteShort (&client->message,cost);
+	if (!client->active || client->fake || !client->spawned)
+		return;
+
+	touch = PR_GetString(client->edict->v.useprint_touch);
+	if (realtime < client->useprint_refresh_at && index == client->useprint_index && cost == client->useprint_cost &&
+		!strncmp(touch, client->useprint_touch, sizeof(client->useprint_touch) - 1))
+		return;
+
+	client->useprint_index = index;
+	client->useprint_cost = cost;
+	Q_strlcpy (client->useprint_touch, touch, sizeof(client->useprint_touch));
+	client->useprint_pending = true;
+}
+
+void PR_FlushUseprint (client_t *client)
+{
+	sizebuf_t *msg = &client->message;
+
+	if (!client->spawned || !client->useprint_pending)
+		return;
+
+	if (msg->maxsize - msg->cursize < 5 + (int)strlen(client->useprint_touch))
+		return;
+
+	MSG_WriteByte (msg, svc_useprint);
+	MSG_WriteByte (msg, client->useprint_index);
+	MSG_WriteShort (msg, client->useprint_cost);
+	MSG_WriteString (msg, client->useprint_touch);
+	client->useprint_pending = false;
+	client->useprint_refresh_at = realtime + 1.0 / 30.0;
 }
 
 static char *pr_useprint_strings[256];
@@ -822,6 +850,8 @@ static int TraceMoveInternal(vec3_t start, vec3_t mins, vec3_t maxs, vec3_t end,
 	int steps;
 	trace_t trace;
 	qboolean slid = false;
+	vec3_t last_slide;
+	qboolean have_slide = false;
 
 	if (!isfinite(distance) || distance > 65536)
 		return 0;
@@ -835,6 +865,15 @@ static int TraceMoveInternal(vec3_t start, vec3_t mins, vec3_t maxs, vec3_t end,
 		VectorSubtract(end, position, delta);
 		delta[2] = 0;
 		distance = VectorNormalize(delta);
+
+		// The long-step check repeats every eight strides. Once sliding,
+		// returning to the same point at that phase repeats the whole loop.
+		if (slid && !(i & 7)) {
+			if (have_slide && VectorCompare(position, last_slide))
+				return 0;
+			VectorCopy(position, last_slide);
+			have_slide = true;
+		}
 
 		if (distance > stride * 4 && !(i & 7)) {
 			VectorCopy(end, next);
@@ -1570,6 +1609,30 @@ void PF_Spawn (void)
 	RETURN_EDICT(ed);
 }
 
+static void PF_AddBot(void)
+{
+	edict_t *ent = SV_AddBot(G_STRING(OFS_PARM0));
+	RETURN_EDICT(ent);
+}
+
+static void PF_RemoveBot(void)
+{
+	SV_RemoveBot(G_EDICT(OFS_PARM0));
+}
+
+static void PF_BotChat(void)
+{
+	int number;
+	client_t *speaker;
+
+	number = G_EDICTNUM(OFS_PARM0);
+	if (number < 1 || number > svs.maxclientslimit)
+		return;
+	speaker = &svs.clients[number - 1];
+	if (speaker->active && speaker->fake && speaker->spawned)
+		SV_Chat(speaker, teamplay.value != 0, G_STRING(OFS_PARM1));
+}
+
 void PF_Remove (void)
 {
 	edict_t	*ed;
@@ -1758,28 +1821,17 @@ string strtolower (string)
 */
 void PF_strtolower(void)
 {
-	char *s;
-	int len;
+	const char *source = G_STRING(OFS_PARM0);
+	size_t len = MIN(strlen(source), sizeof(pr_string_temp) - 1);
+	size_t i;
 
-	s = G_STRING(OFS_PARM0);
-
-	pr_string_temp[0] = 0;
-	if (strlen(s) < PR_MAX_TEMPSTRING)
+	memmove(pr_string_temp, source, len);
+	pr_string_temp[len] = 0;
+	for (i = 0; i < len; i++)
 	{
-		strcpy(pr_string_temp, s);
+		if (pr_string_temp[i] >= 'A' && pr_string_temp[i] <= 'Z')
+			pr_string_temp[i] += 'a' - 'A';
 	}
-	else
-	{
-		strncpy(pr_string_temp, s, PR_MAX_TEMPSTRING);
-		pr_string_temp[PR_MAX_TEMPSTRING-1] = 0;
-	}
-	len = strlen(s);
-	for(int i = 0; i < len; i++)
-	{
-  		if (pr_string_temp[i] >= 'A' && pr_string_temp[i] <= 'Z')
-		    pr_string_temp[i] = pr_string_temp[i] - 'a'-'A'; 
-	}
-
 	G_INT(OFS_RETURN) = PR_SetString(pr_string_temp);
 }
 
@@ -1873,6 +1925,12 @@ static pathfind_brush_state_t pathfind_brushes[MAX_EDICTS];
 static int pathfind_brush_count, pathfind_node_count;
 static qboolean pathfind_geometry_valid, pathfind_sized_actor;
 static unsigned int pathfind_geometry_revision, pathfind_gate_revision;
+static int path_graph_count;
+static unsigned int path_graph_revision;
+static byte path_connected[MAX_WAYPOINTS];
+static short path_heads[MAX_WAYPOINTS];
+static short path_sources[MAX_WAYPOINTS * 8];
+static short path_links[MAX_WAYPOINTS * 8];
 
 typedef struct {
 	int entnum;
@@ -1949,6 +2007,7 @@ static void PathfindPrepareGeometry(edict_t *actor)
 
 void PR_ResetWaypointState (void)
 {
+	path_graph_count = 0;
 	pathfind_geometry_valid = false;
 	memset(pathfind_goals, 0, sizeof(pathfind_goals));
 	pathfind_goal_index = 0;
@@ -2597,11 +2656,84 @@ qboolean ofs_tracebox(vec3_t start, vec3_t mins, vec3_t maxs, vec3_t end, int ty
 
 
 //
-// Returns the clsoest waypoint to an entity that the entity can walk to
-// Sorts all waypoints by distance, returns first waypoint we can tracebox to
+// Door changes affect reverse reachability. Goal connectivity includes
+// closed links as well, just as it does in the map's waypoint file.
 //
+static void PathPrepareGraph(void)
+{
+	int i, j, next, count = 0;
+	qboolean terminated;
+
+	if (path_graph_count == n_waypoints && path_graph_revision == pathfind_gate_revision && !Test_Pathfind_Active())
+		return;
+
+	path_graph_count = Test_Pathfind_Active() ? 0 : n_waypoints;
+	path_graph_revision = pathfind_gate_revision;
+	memset(path_connected, 0, n_waypoints * sizeof(path_connected[0]));
+	memset(path_heads, -1, n_waypoints * sizeof(path_heads[0]));
+
+	for (i = 0; i < n_waypoints; i++) {
+		if (!waypoints[i].used)
+			continue;
+
+		terminated = false;
+		for (j = 0; j < 8; j++) {
+			next = waypoints[i].target[j];
+			if (next < 0) {
+				terminated = true;
+				continue;
+			}
+			if (next >= n_waypoints || !waypoints[next].used)
+				continue;
+			path_connected[i] = path_connected[next] = true;
+			if (terminated || !waypoints[i].open || !waypoints[next].open)
+				continue;
+			path_sources[count] = i;
+			path_links[count] = path_heads[next];
+			path_heads[next] = count++;
+		}
+	}
+}
+
+// Extract only the candidates we actually trace. Equal distances are
+// resolved by waypoint index, matching argsort_comparator.
+static inline qboolean PathCloser(argsort_entry_t a, argsort_entry_t b)
+{
+	return a.value < b.value || (a.value == b.value && a.index < b.index);
+}
+
+static void PathSift(argsort_entry_t *nodes, int root, int count)
+{
+	argsort_entry_t entry = nodes[root];
+	int child;
+
+	for (child = 2 * root + 1; child < count; child = 2 * root + 1) {
+		if (child + 1 < count && PathCloser(nodes[child + 1], nodes[child]))
+			child++;
+		if (!PathCloser(nodes[child], entry))
+			break;
+		nodes[root] = nodes[child];
+		root = child;
+	}
+	nodes[root] = entry;
+}
+
+static int PathNearest(argsort_entry_t *nodes, int *count)
+{
+	int nearest = nodes[0].index;
+
+	(*count)--;
+	nodes[0] = nodes[*count];
+	if (*count)
+		PathSift(nodes, 0, *count);
+	return nearest;
+}
+
 static int get_closest_waypoint(vec3_t goal, edict_t *actor, qboolean check_only) {
 	const int waypoint_count = n_waypoints;
+	argsort_entry_t nodes[MAX_WAYPOINTS];
+	int i, waypoint_idx, slot, count = 0, best_waypoint_idx = -1;
+	vec3_t approach, origin;
 
 	if (waypoint_count <= 0)
 		return -1;
@@ -2609,60 +2741,37 @@ static int get_closest_waypoint(vec3_t goal, edict_t *actor, qboolean check_only
 	if (waypoint_count > MAX_WAYPOINTS)
 		Sys_Error("Invalid waypoint count: %d", waypoint_count);
 
+	PathPrepareGraph();
 	if (!check_only && pathfind_geometry_valid) {
-		for (int i = 0; i < 8; i++) {
+		for (i = 0; i < 8; i++) {
 			if (pathfind_goals[i].valid && pathfind_goals[i].geometry_revision == pathfind_geometry_revision && pathfind_goals[i].gate_revision == pathfind_gate_revision && VectorCompare(pathfind_goals[i].origin, goal))
 				return pathfind_goals[i].waypoint;
 		}
 	}
 
-	qboolean connected[MAX_WAYPOINTS] = {0};
-
-	for (int i = 0; i < waypoint_count; i++) {
-		for (int link = 0; link < 8; link++) {
-			int target = waypoints[i].target[link];
-
-			if (waypoints[i].used && target >= 0 && target < waypoint_count && waypoints[target].used) {
-				connected[i] = true;
-				connected[target] = true;
-			}
-		}
-	}
-
-	// Get all waypoint indices sorted by distance to ent
-	argsort_entry_t waypoint_sort_values[MAX_WAYPOINTS];
-
-	for(int i = 0; i < waypoint_count; i++) {
-		waypoint_sort_values[i].index = i;
-		waypoint_sort_values[i].value = VectorDistanceSquared(waypoints[i].origin, goal);
-	}
-
-	if (waypoint_count > 1)
-		qsort(waypoint_sort_values, waypoint_count, sizeof(argsort_entry_t), argsort_comparator);
-
-	int best_waypoint_idx = -1;
-	// Sweep through waypoints from closest to farthest, stop when we can tracebox to one
-	for(int i = 0; i < waypoint_count; i++) {
-		int waypoint_idx = waypoint_sort_values[i].index;
-
-		if (!waypoints[waypoint_idx].used || !waypoints[waypoint_idx].open || (waypoint_count > 1 && !connected[waypoint_idx])) {
+	for (i = 0; i < waypoint_count; i++) {
+		if (!waypoints[i].used || !waypoints[i].open || (waypoint_count > 1 && !path_connected[i]))
 			continue;
-		}
+		nodes[count].index = i;
+		nodes[count++].value = VectorDistanceSquared(waypoints[i].origin, goal);
+	}
+	for (i = count / 2 - 1; i >= 0; i--)
+		PathSift(nodes, i, count);
 
-		vec3_t approach, origin;
+	while (count) {
+		waypoint_idx = PathNearest(nodes, &count);
 
 		if (!WaypointGroundOrigin(waypoint_idx, actor, origin))
 			continue;
 
-		if (check_only ? PathfindCanReachApproach(origin, goal, actor)
-			: TraceMoveToGoal(origin, goal, actor, approach)) {
+		if (check_only ? PathfindCanReachApproach(origin, goal, actor) : TraceMoveToGoal(origin, goal, actor, approach)) {
 			best_waypoint_idx = waypoint_idx;
 			break;
 		}
 	}
 
 	if (!check_only && pathfind_geometry_valid) {
-		int slot = pathfind_goal_index++ % 8;
+		slot = pathfind_goal_index++ % 8;
 		pathfind_goals[slot].valid = true;
 		VectorCopy(goal, pathfind_goals[slot].origin);
 		pathfind_goals[slot].geometry_revision = pathfind_geometry_revision;
@@ -2679,55 +2788,33 @@ static qboolean PathLookaheadGround(edict_t *ent, vec3_t candidate);
 
 static int PathFindEntries(edict_t *actor, int goal)
 {
-	static short heads[MAX_WAYPOINTS], sources[MAX_WAYPOINTS * 8], links[MAX_WAYPOINTS * 8];
 	short queue[MAX_WAYPOINTS];
 	qboolean reachable[MAX_WAYPOINTS] = {0};
 	argsort_entry_t nodes[MAX_WAYPOINTS], edges[8];
 	int edge_start[8], edge_end[8];
 	float edge_fraction[8];
-	int edge_count = 0, link_count = 0, count = 0;
+	int edge_count = 0, count = 0;
+	int i, j, k, head, tail, edge, node, checked;
+	vec3_t origin;
 	float basis_distance = -1;
+
 	path_entry_basis_valid = false;
 
 	if (n_waypoints <= 0 || n_waypoints > MAX_WAYPOINTS || goal < 0 || goal >= n_waypoints)
 		return 0;
 
-	for (int i = 0; i < n_waypoints; i++) {
-		heads[i] = -1;
+	for (i = 0; i < n_waypoints; i++) {
 		path_entry_cost[i] = -1;
 		path_entry_distance[i] = -1;
-		VectorCopy(actor->v.origin, path_entry_start[i]);
-		nodes[i].index = i;
-		nodes[i].value = VectorDistanceSquared(actor->v.origin, waypoints[i].origin);
 	}
 
-	for (int i = 0; i < n_waypoints; i++) {
-		if (!waypoints[i].used || !waypoints[i].open)
-			continue;
-
-		for (int j = 0; j < 8; j++) {
-			int next = waypoints[i].target[j];
-
-			if (next < 0)
-				break;
-
-			if (next >= n_waypoints || !waypoints[next].used || !waypoints[next].open)
-				continue;
-
-			sources[link_count] = i;
-			links[link_count] = heads[next];
-			heads[next] = link_count;
-			link_count++;
-		}
-	}
-
-	int tail = 1;
+	tail = 1;
 	queue[0] = goal;
 	reachable[goal] = true;
 
-	for (int head = 0; head < tail; head++) {
-		for (int edge = heads[queue[head]]; edge >= 0; edge = links[edge]) {
-			int node = sources[edge];
+	for (head = 0; head < tail; head++) {
+		for (edge = path_heads[queue[head]]; edge >= 0; edge = path_links[edge]) {
+			node = path_sources[edge];
 
 			if (!reachable[node]) {
 				reachable[node] = true;
@@ -2736,21 +2823,20 @@ static int PathFindEntries(edict_t *actor, int goal)
 		}
 	}
 
-	qsort(nodes, n_waypoints, sizeof(nodes[0]), argsort_comparator);
+	for (i = 0; i < tail; i++) {
+		node = queue[i];
+		nodes[i].index = node;
+		nodes[i].value = VectorDistanceSquared(actor->v.origin, waypoints[node].origin);
+	}
+	for (i = tail / 2 - 1; i >= 0; i--)
+		PathSift(nodes, i, tail);
 
-	int checked = 0;
-
-	for (int i = 0; i < n_waypoints && checked < 8 && count < 4; i++) {
-		int node = nodes[i].index;
-		vec3_t origin;
-
-		if (!reachable[node] || !waypoints[node].used || !waypoints[node].open)
-			continue;
-
-		checked++;
+	for (checked = 0; tail && checked < 8 && count < 4; checked++) {
+		node = PathNearest(nodes, &tail);
 
 		if (WaypointGroundOrigin(node, actor, origin) && TraceMove(actor->v.origin, ai_hull_mins, ai_hull_maxs, origin, MOVE_NOMONSTERS, actor)) {
 			path_entry_cost[node] = VecLength2(actor->v.origin, origin);
+			VectorCopy(actor->v.origin, path_entry_start[node]);
 			VectorCopy(origin, path_entry_point[node]);
 			count++;
 
@@ -2759,12 +2845,16 @@ static int PathFindEntries(edict_t *actor, int goal)
 		}
 	}
 
-	for (int i = 0; i < n_waypoints; i++) {
+	for (i = 0; i < n_waypoints; i++) {
 		if (!waypoints[i].used || !waypoints[i].open)
 			continue;
 
-		for (int j = 0; j < 8; j++) {
-			int next = waypoints[i].target[j];
+		for (j = 0; j < 8; j++) {
+			int next, slot;
+			vec3_t delta, offset, point;
+			float length_squared, fraction, distance;
+
+			next = waypoints[i].target[j];
 
 			if (next < 0)
 				break;
@@ -2772,30 +2862,29 @@ static int PathFindEntries(edict_t *actor, int goal)
 			if (next >= n_waypoints || !reachable[next] || !waypoints[next].used || !waypoints[next].open || fabsf(waypoints[next].origin[2] - waypoints[i].origin[2]) >= 8)
 				continue;
 
-			vec3_t delta, offset, point;
 			VectorSubtract(waypoints[next].origin, waypoints[i].origin, delta);
 			delta[2] = 0;
 
-			float length_squared = DotProduct(delta, delta);
+			length_squared = DotProduct(delta, delta);
 
 			if (length_squared < 1)
 				continue;
 
 			VectorSubtract(actor->v.origin, waypoints[i].origin, offset);
 
-			float fraction = DotProduct(offset, delta) / length_squared;
+			fraction = DotProduct(offset, delta) / length_squared;
 
 			if (fraction <= 0.05f || fraction >= 0.95f)
 				continue;
 
 			VectorMA(waypoints[i].origin, fraction, delta, point);
 
-			float distance = VectorDistanceSquared(actor->v.origin, point);
+			distance = VectorDistanceSquared(actor->v.origin, point);
 
 			if (distance > 16384)
 				continue;
 
-			int slot = edge_count < 8 ? edge_count : 7;
+			slot = edge_count < 8 ? edge_count : 7;
 
 			while (slot > 0 && distance < edges[slot - 1].value)
 				slot--;
@@ -2803,7 +2892,7 @@ static int PathFindEntries(edict_t *actor, int goal)
 			if (slot == 7 && edge_count == 8 && distance >= edges[7].value)
 				continue;
 
-			for (int k = edge_count < 8 ? edge_count : 7; k > slot; k--) {
+			for (k = edge_count < 8 ? edge_count : 7; k > slot; k--) {
 				edges[k] = edges[k - 1];
 				edge_start[k] = edge_start[k - 1];
 				edge_end[k] = edge_end[k - 1];
@@ -2820,9 +2909,11 @@ static int PathFindEntries(edict_t *actor, int goal)
 		}
 	}
 
-	for (int i = 0; i < edge_count; i++) {
+	for (i = 0; i < edge_count; i++) {
 		vec3_t start, end, point;
-		int node = edge_end[i];
+		float entry_distance, cost;
+
+		node = edge_end[i];
 
 		if (!WaypointGroundOrigin(edge_start[i], actor, start) || !WaypointGroundOrigin(node, actor, end))
 			continue;
@@ -2832,7 +2923,7 @@ static int PathFindEntries(edict_t *actor, int goal)
 		if (!PathLookaheadGround(actor, point) || (path_entry_cost[node] < 0 && !TraceMoveInternal(point, ai_hull_mins, ai_hull_maxs, end, MOVE_NOMONSTERS, actor, false, NULL)))
 			continue;
 
-		float entry_distance = VectorDistanceSquared(actor->v.origin, point);
+		entry_distance = VectorDistanceSquared(actor->v.origin, point);
 
 		if (basis_distance < 0 || entry_distance < basis_distance) {
 			basis_distance = entry_distance;
@@ -2845,7 +2936,7 @@ static int PathFindEntries(edict_t *actor, int goal)
 			VectorCopy(start, path_entry_start[node]);
 		}
 
-		float cost = VecLength2(actor->v.origin, point) + VecLength2(point, end);
+		cost = VecLength2(actor->v.origin, point) + VecLength2(point, end);
 
 		if (path_entry_cost[node] < 0 || cost < path_entry_cost[node]) {
 			if (path_entry_cost[node] < 0)
@@ -4749,6 +4840,31 @@ updates zombies limb
 PF_updateLimb(zombieent, value. limbent)
 =================
 */
+static void PR_WriteLimbUpdate (sizebuf_t *msg, int zombie, int limb, int entity)
+{
+	MSG_WriteByte (msg, svc_limbupdate);
+	MSG_WriteByte (msg, limb);
+	MSG_WriteShort (msg, zombie);
+	MSG_WriteShort (msg, entity);
+}
+
+void PR_SendLimbState (client_t *client)
+{
+	int e, limb;
+	edict_t *ent;
+
+	for (e = svs.maxclientslimit + 1; e < sv.num_edicts; e++)
+	{
+		ent = EDICT_NUM(e);
+		if (ent->free || !ent->v.modelindex)
+			continue;
+
+		for (limb = 0; limb < 3; limb++)
+			if (ent->limbs[limb] && ent->limbs[limb] < sv.num_edicts && !EDICT_NUM(ent->limbs[limb])->free)
+				PR_WriteLimbUpdate (&client->message, e, limb, ent->limbs[limb]);
+	}
+}
+
 void PF_updateLimb (void)
 {
 	int		limb;
@@ -4757,10 +4873,11 @@ void PF_updateLimb (void)
 	zombieent = G_EDICTNUM(OFS_PARM0);
 	limb = G_FLOAT(OFS_PARM1);
 	limbent = G_EDICTNUM(OFS_PARM2);
-	MSG_WriteByte (&sv.reliable_datagram,   svc_limbupdate);
-	MSG_WriteByte (&sv.reliable_datagram,  limb);
-	MSG_WriteShort (&sv.reliable_datagram,  zombieent);
-	MSG_WriteShort (&sv.reliable_datagram,  limbent);
+	if (limb < 0 || limb >= 3 || zombieent <= 0 || zombieent >= sv.num_edicts)
+		return;
+
+	EDICT_NUM(zombieent)->limbs[limb] = limbent;
+	PR_WriteLimbUpdate (&sv.reliable_datagram, zombieent, limb, limbent);
 }
 
 // 2001-09-14 Enhanced BuiltIn Function System (EBFS) by Maddes  start
@@ -5095,6 +5212,9 @@ ebfs_builtin_t pr_ebfs_builtins[] =
   { 524, "collision_attach", PF_collision_attach },
   { 525, "collision_detach", PF_collision_detach },
   { 526, "collision_update", PF_collision_update },
+  { 527, "addbotclient", PF_AddBot },
+  { 528, "removebotclient", PF_RemoveBot },
+  { 529, "botchat", PF_BotChat },
 
   { 600, "json_parse", PF_json_parse },
   { 601, "json_parse_file", PF_json_parse_file },

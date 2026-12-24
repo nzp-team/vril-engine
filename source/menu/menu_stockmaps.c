@@ -66,7 +66,19 @@ void Menu_StockMaps_SetRandomMap (void)
     Menu_Lobby_Set();
 }
 
-void Menu_StockMaps_SetMainMenu (void) { if (menu_is_solo) {Menu_Main_Set();} };
+void Menu_StockMaps_SetMainMenu (void)
+{
+    if (Menu_LobbyReturnFromMaps ())
+        return;
+
+#ifdef MENU_COOPERATIVE
+    if (!menu_is_solo) {
+        Menu_CoopNetwork_Set ();
+        return;
+    }
+#endif
+    Menu_Main_Set ();
+}
 
 /*
 =======================

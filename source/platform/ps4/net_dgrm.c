@@ -35,6 +35,7 @@
 
 #include "../../nzportable_def.h"
 #include "net_dgrm.h"
+#include "../../coop_room.h"
 
 // these two macros are to make the code more readable
 #define sfunc net_landrivers[sock->landriver]
@@ -783,6 +784,9 @@ _Datagram_CheckNewConnections(void)
 
     len = dfunc.Read(acceptsock, net_message.data, net_message.maxsize, &clientaddr);
     if (len < sizeof(int))
+        return NULL;
+
+    if (NET_RoomAnswerQuery(&dfunc, acceptsock, net_message.data, len, &clientaddr))
         return NULL;
 
     net_message.cursize = len;

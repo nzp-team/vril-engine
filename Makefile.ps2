@@ -113,9 +113,10 @@ COMMON_OBJS = \
 	source/input.o \
 	source/platform/ps2/in_ps2.o \
 	source/platform/ps2/gs/gs_vidps2.o \
-	source/platform/ps2/net_none.o
+	source/platform/ps2/net_ps2.o \
+	source/platform/ps2/net_udp_ps2.o
 
-IOP_MODULES = iomanX fileXio bdm bdmfs_fatfs usbd usbmass_bd mx4sio_bd mmceman ps2dev9 ata_bd ps2hdd ps2fs audsrv sio2man padman
+IOP_MODULES = iomanX fileXio bdm bdmfs_fatfs usbd usbmass_bd mx4sio_bd mmceman ps2dev9 netman smap ata_bd ps2hdd ps2fs audsrv sio2man padman
 IOP_OBJS = $(addprefix $(BUILD)/,$(addsuffix _irx.o,$(IOP_MODULES)))
 EE_OBJS = $(addprefix $(BUILD)/,$(COMMON_OBJS)) $(IOP_OBJS)
 EE_INCS = -I$(PS2SDK)/ports/include -I$(PS2DEV)/gsKit/include
@@ -126,7 +127,7 @@ EE_CFLAGS = -std=gnu99 -fsigned-char -fcommon -fno-strict-aliasing \
 	-DGIT_VERSION=\"$(GIT_VERSION)\"
 EE_LDFLAGS = -L$(PS2SDK)/ports/lib -L$(PS2DEV)/gsKit/lib -Wl,--defsym=_stack_size=0x100000
 EE_LIBS = -Wl,--start-group -lgskit -ldmakit -lpacket2 -lmath3d -lmpg123 \
-	-lfileXio -laudsrv -lpad -ldma -ldebug -leedebug -lpatches -lm -Wl,--end-group
+	-lfileXio -lnetman -lps2ip -laudsrv -lpad -ldma -ldebug -leedebug -lpatches -lm -Wl,--end-group
 
 ifeq ($(WERROR),1)
 EE_CFLAGS += -Werror

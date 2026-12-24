@@ -27,7 +27,18 @@ HUD_Draw(void);
 void
 HUD_CenterPrint(char * str);
 void
-HUD_UsePrint(int index, int cost);
+HUD_SetPlayerNotice(int type, int duration, const char *name);
+void
+HUD_RegisterChat(int slot, qboolean team, const char *name, const char *message);
+
+void
+HUD_ClearChat(void);
+
+void
+HUD_Chat(void);
+
+void
+HUD_UsePrint(int index, int cost, const char *touch);
 void HUD_RegisterUsePrint(int index, const char *text, int red, int green, int blue);
 void
 HUD_PowerupToast(const char *text);

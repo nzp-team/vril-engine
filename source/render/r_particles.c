@@ -750,6 +750,9 @@ AddParticle(part_type_t type, vec3_t org, int count, float size, float time, col
     particle_t * p, * last = NULL;
     particle_type_t * pt;
 
+    if (vid_headless)
+        return NULL;
+
     if (!qmb_initialized)
         Sys_Error("QMB particle added without initialization");
 
@@ -1012,6 +1015,9 @@ AddParticleTrail(part_type_t type, vec3_t start, vec3_t end, float size, float t
     vec3_t point, delta;
     particle_t * p;
     particle_type_t * pt;
+
+    if (vid_headless)
+        return;
 
     if (!qmb_initialized)
         Sys_Error("QMB particle added without initialization");
@@ -1995,6 +2001,9 @@ AddColoredParticle(part_type_t type, vec3_t org, int count, float size, float ti
     particle_type_t * pt;
 
 
+    if (vid_headless)
+        return;
+
     if (!qmb_initialized)
         Sys_Error("QMB particle added without initialization");
 
@@ -2474,7 +2483,7 @@ QMB_MuzzleFlash(vec3_t org, vec3_t muzzle_axis)
     timemod = 0.08;
 
     if (!(ISUNDERWATER(TruePointContents(org)))) {
-        size = sv_player->v.Flash_Size;
+        size = cl.flash_size;
 
         if (size == 0 || cl.stats[STAT_ZOOM] == 2)
             return;

@@ -18,6 +18,8 @@
 """Launch xemu and retrieve the native test log and framebuffer from its HDD."""
 import importlib.util
 import json
+import os
+import signal
 from pathlib import Path
 import socket
 import subprocess
@@ -40,6 +42,11 @@ def run(timeout, working, emulator, roms, require_capture):
                       '[display.ui]\nshow_menubar = false\nuse_animations = false\n'
                       'aspect_ratio = "auto"\n[sys.files]\n' +
                       "\n".join(key + " = " + json.dumps(str(value)) for key, value in files.items()) + "\n")
+    interface = os.environ.get("VRIL_XEMU_LAN_INTERFACE")
+    if interface:
+        with config.open("a") as profile:
+            profile.write('[net]\nenable = true\nbackend = "pcap"\n[net.pcap]\nnetif = '
+                          + json.dumps(interface) + "\n")
     endpoint = working / "xemu-qmp.sock"
     endpoint.unlink(missing_ok=True)
     connection = None
@@ -70,6 +77,7 @@ def run(timeout, working, emulator, roms, require_capture):
             image.file.close()
 
     previous_log = read_output("nzp/condebug.log")
+    check_network = bool(interface)
     process = subprocess.Popen([emulator, "-config_path", str(config), "-qmp",
                                 "unix:" + str(endpoint) + ",server,nowait"])
     try:
@@ -96,6 +104,12 @@ def run(timeout, working, emulator, roms, require_capture):
                 continue
             if log:
                 (working / "nzportable/nzp/condebug.log").write_bytes(log)
+                if check_network:
+                    network = command("human-monitor-command", {"command-line": "info network"})
+                    print("xemu network:\n" + network, flush=True)
+                    if "type=pcap" not in network:
+                        raise RuntimeError("xemu did not attach the PCAP network backend")
+                    check_network = False
             if b"Host_Error" in log or b"Sys_Error" in log or b"Test suite failed:" in log:
                 raise RuntimeError(log[-4000:].decode(errors="replace"))
             if b"Test suite passed:" in log:
@@ -122,5 +136,10 @@ def run(timeout, working, emulator, roms, require_capture):
         endpoint.unlink(missing_ok=True)
 
 
+def terminate(signum, frame):
+    raise SystemExit(128 + signum)
+
+
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, terminate)
     run(int(sys.argv[1]), Path(sys.argv[2]).resolve(), sys.argv[3], Path(sys.argv[4]).resolve(), sys.argv[5] != "0")

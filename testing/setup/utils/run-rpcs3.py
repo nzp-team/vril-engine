@@ -32,6 +32,7 @@ parser.add_argument("action", choices=["prepare", "run"])
 parser.add_argument("timeout", type=int)
 parser.add_argument("working", type=Path)
 parser.add_argument("emulator", type=Path)
+parser.add_argument("--lan", action="store_true")
 args = parser.parse_args()
 working = args.working.resolve()
 runtime = working / "rpcs3"
@@ -45,6 +46,13 @@ env.setdefault("LP_NUM_THREADS", "2")
 profile = runtime / "config/rpcs3"
 flash = Path(env.get("PS3_DEV_FLASH", str(runtime / "dev_flash"))).resolve()
 configuration = runtime / "config.yml"
+
+
+def terminate(signum, frame):
+    raise SystemExit(128 + signum)
+
+
+signal.signal(signal.SIGTERM, terminate)
 
 
 def launch(arguments, name):
@@ -184,12 +192,24 @@ try:
                 raise RuntimeError("RPCS3 did not install the firmware")
     else:
         console = working / "nzportable/nzp/condebug.log"
+        if args.lan:
+            config = json.loads(configuration.read_text())
+            config["Net"] = {
+                "Internet enabled": "Connected",
+                "IP address": "127.0.0.1",
+                "Bind address": "127.0.0.1",
+                "UPNP Enabled": False,
+                "PSN status": "Disconnected"
+            }
+            configuration = runtime / "lan.yml"
+            configuration.write_text(json.dumps(config, indent=2) + "\n")
+
         launch(["--no-gui", "--config", str(configuration),
                 str(runtime / "dev_hdd0/game/NZPT00001/USRDIR/EBOOT.BIN")], "rpcs3-launch.log")
         text = console.read_text(errors="replace") if console.is_file() else ""
         if any(marker in text for marker in ["Host_Error", "Sys_Error", "Test suite failed:"]):
             raise RuntimeError("The PS3 engine reported a test failure")
-        if "Test suite passed: " not in text:
+        if not args.lan and "Test suite passed: " not in text:
             raise RuntimeError("RPCS3 exited without a completed engine test suite")
 except (OSError, RuntimeError) as error:
     print(str(error), file=sys.stderr)

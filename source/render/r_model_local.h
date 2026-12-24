@@ -9,7 +9,7 @@ extern const qboolean mod_loading_progress, mod_external_sprites, mod_permanent_
 extern const int mod_lighting_channels;
 texture_t *Mod_CreateTexture(miptex_t *texture);
 void Mod_LoadModelLighting(lump_t *lump);
-void Mod_LoadAliasModel(model_t *model, void *data);
+void Mod_LoadAliasModel(model_t *model, void *data, int highmark);
 void Mod_ClearModelStorage(void);
 void Mod_InitializeBrushStorage(void);
 void Mod_PreparePlanes(void);

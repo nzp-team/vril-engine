@@ -220,10 +220,12 @@ double
 SetNetTime(void);
 
 
+#include "../../net_room_listing.h"
+
 #define HOSTCACHESIZE 8
 
 typedef struct {
-    char             name[16];
+    char             name[40];
     char             map[16];
     char             cname[32];
     int              users;
@@ -231,6 +233,7 @@ typedef struct {
     int              driver;
     int              ldriver;
     struct qsockaddr addr;
+    coop_room_listing_t room;
 } hostcache_t;
 
 extern int hostCacheCount;
@@ -262,6 +265,8 @@ NET_CheckNewConnections(void);
 
 struct qsocket_s    *
 NET_Connect(char * host);
+qsocket_t *
+NET_ConnectAddress(char * address);
 // called by client to connect to a host.  Returns -1 if not able to
 
 qboolean

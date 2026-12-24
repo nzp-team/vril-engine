@@ -43,6 +43,7 @@ typedef struct edict_s
 	entity_state_t	baseline;
 	unsigned int generation;
 	unsigned short attachment, attachment_children;
+	unsigned short limbs[3];
 	
 	float		freetime;			// sv.time when the object was freed
 	entvars_t	v;					// C exported fields from progs
@@ -54,7 +55,8 @@ extern  int eval_idealpitch, eval_pitch_speed;
 extern int eval_path_direct_retry_time;
 extern int eval_is_using_mouse;
 extern int eval_auto_semiauto, eval_toggle_ads, eval_aim_hold;
-extern int eval_equipment_hud[MAX_PLAYER_EQUIPMENT];
+extern int eval_spectator_target;
+extern int eval_view_stats[MAX_CL_STATS];
 // Half_life modes. Crow_bar
 extern	int	eval_renderamt, eval_rendermode, eval_rendercolor;
 
@@ -76,12 +78,15 @@ void PR_Init (void);
 
 void PR_ExecuteProgram (func_t fnum);
 qboolean PR_ParseClientCommand (edict_t *client, char *text);
+void PR_HostGameOver (void);
 struct client_s;
 
 void PR_LoadProgs (void);
 void PR_ResetProgs (void);
 void PR_ClearRegisteredUseprints (void);
 void PR_SendRegisteredUseprints (struct client_s *client);
+void PR_FlushUseprint (struct client_s *client);
+void PR_SendLimbState (struct client_s *client);
 void PR_ResetWaypointState (void);
 void PR_ClearEntityPath (int entnum);
 void PR_ClearHUDConfig (void);

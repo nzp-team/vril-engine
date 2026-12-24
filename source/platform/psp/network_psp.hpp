@@ -25,6 +25,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 extern "C"
 {
 #include "../../nzportable_def.h"
+#include "../../net_adhoc.h"
 }
 
 namespace quake
@@ -75,7 +76,7 @@ namespace quake
 			int  addr_compare (struct qsockaddr *addr1, struct qsockaddr *addr2);
 			int  get_socket_port (struct qsockaddr *addr);
 			int  set_socket_port (struct qsockaddr *addr, int port);
-			int pspSdkAdhocInit(char *product);
+			int pspSdkAdhocInit(const char *product);
 			void pspSdkAdhocTerm();
 		}
 	}

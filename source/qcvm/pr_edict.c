@@ -85,7 +85,8 @@ int eval_idealpitch, eval_pitch_speed;
 int eval_path_direct_retry_time;
 int eval_is_using_mouse;
 int eval_auto_semiauto, eval_toggle_ads, eval_aim_hold;
-int eval_equipment_hud[MAX_PLAYER_EQUIPMENT];
+int eval_spectator_target;
+int eval_view_stats[MAX_CL_STATS];
 
 // Half_life modes. Crow_bar
 int	eval_renderamt, eval_rendermode, eval_rendercolor;
@@ -104,14 +105,19 @@ int FindFieldOffset (char *field)
 
 void FindEdictFieldOffsets (void)
 {
+	int i;
+
+	eval_spectator_target = FindFieldOffset("spectator_target");
 	eval_gravity = FindFieldOffset ("gravity");
 	eval_path_direct_retry_time = FindFieldOffset ("path_direct_retry_time");
 	eval_is_using_mouse = FindFieldOffset ("is_using_mouse");
 	eval_auto_semiauto = FindFieldOffset ("auto_semiauto");
 	eval_toggle_ads = FindFieldOffset ("toggle_ads");
 	eval_aim_hold = FindFieldOffset ("aim_hold");
-	for (int i = 0; i < MAX_PLAYER_EQUIPMENT; i++)
-		eval_equipment_hud[i] = FindFieldOffset(va("equipment_hud[%d]", i));
+	eval_view_stats[STAT_EQUIPMENT] = FindFieldOffset("equipment_state");
+	for (i = 0; i < MAX_PLAYER_EQUIPMENT; i++)
+		eval_view_stats[STAT_EQUIPMENT_FIRST + i] = FindFieldOffset(va("equipment_hud[%d]", i));
+	eval_view_stats[STAT_VIEWMODEL2_SPIN] = FindFieldOffset("viewmodel2_spin");
 
     eval_idealpitch = FindFieldOffset ("idealpitch");
 	eval_pitch_speed = FindFieldOffset ("pitch_speed");
@@ -131,6 +137,7 @@ void ED_ClearEdict (edict_t *e)
 {
 	SV_ClearEntityAttachments(e);
 	e->generation++;
+	memset (e->limbs, 0, sizeof(e->limbs));
 	memset (&e->v, 0, progs->entityfields * 4);
 	e->free = false;
 }
@@ -151,7 +158,7 @@ edict_t *ED_Alloc (void)
 	int			i;
 	edict_t		*e;
 
-	for ( i=svs.maxclients+1 ; i<sv.num_edicts ; i++)
+	for ( i=svs.maxclientslimit+1 ; i<sv.num_edicts ; i++)
 	{
 		e = EDICT_NUM(i);
 		// the first couple seconds of server time can involve a lot of
@@ -301,6 +308,21 @@ dfunction_t *ED_FindFunction (char *name)
 			return func;
 	}
 	return NULL;
+}
+
+void PR_HostGameOver (void)
+{
+	dfunction_t *function = ED_FindFunction ("HostGameOver");
+
+	if (!function)
+	{
+		Con_Printf ("The game does not support ending the match.\n");
+		return;
+	}
+
+	pr_global_struct->self = EDICT_TO_PROG(sv.edicts);
+	pr_global_struct->time = sv.time;
+	PR_ExecuteProgram (function - pr_functions);
 }
 
 qboolean PR_ParseClientCommand (edict_t *client, char *text)

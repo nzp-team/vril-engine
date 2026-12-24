@@ -192,6 +192,10 @@ void Menu_GameSettings_Draw (void)
     Menu_DrawMapPanel();
     // Set Game Settings string
     Menu_GameSettings_SetStrings();
+#ifdef MENU_COOPERATIVE
+    if (!menu_is_solo)
+        Menu_Lobby_SetStrings ();
+#endif
 
     // Game Mode button
     Menu_DrawButton(1, 0, "GAME MODE", gamemode_description, Menu_GameSettings_ApplyGameMode);
@@ -221,6 +225,9 @@ void Menu_GameSettings_Draw (void)
     Menu_DrawButton(7, 6, "FAST ROUNDS", "Minimize Time between Rounds.", Menu_GameSettings_ApplyFastRounds);
     Menu_DrawOptionButton(7, fast_string);
 
+    Menu_DrawButton(8, 7, "BOTS", "Adds bots with random skill levels and play styles.", NULL);
+    Menu_DrawOptionSlider(8, 7, 0, MAX_SQUAD_PLAYERS - 1, sv_botcount, "sv_botcount", false, true, 1.0f);
+
     // Back button
-    Menu_DrawButton(-1, 7, "BACK", "Return to Pre-Game Menu.", Menu_Lobby_Set);
+    Menu_DrawButton(-1, 8, "BACK", "Return to Pre-Game Menu.", Menu_Lobby_Set);
 }

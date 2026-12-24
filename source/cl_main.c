@@ -20,6 +20,10 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 // cl_main.c  -- client main loop
 
 #include "nzportable_def.h"
+#include "menu/menu_defs.h"
+#ifdef MENU_COOPERATIVE
+#include "coop_room.h"
+#endif
 #include "cl_slist.h"
 
 // we need to declare some mouse variables here, because the menu system
@@ -50,6 +54,8 @@ cvar_t	m_side = {"m_side","0.8", true};
 
 cvar_t	in_disable_analog = {"in_disable_analog", "0", true};
 cvar_t	in_anub_mode = {"in_anub_mode", "0", true};
+
+cvar_t 	cl_chat_enabled = {"cg_chatEnabled", "1", true};
 
 cvar_t 	cl_hitmarkers = {"cl_hitmarkers", "1", true};
 cvar_t 	cl_colorblind = {"cl_colorblind", "0", true};
@@ -140,7 +146,9 @@ CL_ClearState
 */
 void CL_ClearState (void)
 {
+	HUD_ClearChat();
 	CL_ResetLocalSaveSession();
+	CL_ClearLoadingMessage ();
 	CL_EquipmentReset();
 	if (!sv.active)
 		Host_ClearMemory ();
@@ -177,8 +185,13 @@ This is also called on Host_Error, so it shouldn't cause any errors
 */
 void CL_Disconnect (void)
 {
+#ifdef MENU_COOPERATIVE
+	if (cls.state == ca_connected && (NET_RoomWaiting () || NET_RoomInLobby ()))
+		NET_RoomClose ();
+#endif
 	CL_SavePending(true);
 	CL_ResetLocalSaveSession();
+	CL_ClearLoadingMessage ();
 	CL_EquipmentReset();
 // stop sounds (especially looping!)
 	S_StopAllSounds (true);
@@ -191,6 +204,13 @@ void CL_Disconnect (void)
 		CL_StopPlayback ();
 	else if (cls.state == ca_connected)
 	{
+		if (LoadingScreen_IsActive ())
+		{
+			LoadingScreen_Finish ();
+			SCR_EndLoadingPlaque ();
+		}
+		cl.match_loading = false;
+
 		if (cls.demorecording)
 			CL_Stop_f ();
 
@@ -225,25 +245,41 @@ CL_EstablishConnection
 Host should be either "local" or a net address to be passed on
 =====================
 */
-void CL_EstablishConnection (char *host)
+static qboolean CL_ConnectUsing (char *host, qsocket_t *(*connect)(char *))
 {
-	if (cls.state == ca_dedicated)
-		return;
-
-	if (cls.demoplayback)
-		return;
+	if (cls.state == ca_dedicated || cls.demoplayback)
+		return false;
 
 	CL_Disconnect ();
 
-	cls.netcon = NET_Connect (host);
+	cls.netcon = connect (host);
 	if (!cls.netcon)
-		Host_Error ("CL_Connect: connect failed\n");
+		return false;
 	//Con_DPrintf ("CL_EstablishConnection: connected to %s\n", host);
 	Con_Printf ("CL_EstablishConnection: connected to %s\n", host);
 
 	cls.demonum = -1;			// not in the demo loop now
 	cls.state = ca_connected;
 	cls.signon = 0;				// need all the signon messages before playing
+	return true;
+}
+
+qboolean CL_TryConnect (char *host)
+{
+	return CL_ConnectUsing (host, NET_Connect);
+}
+
+#ifdef MENU_COOPERATIVE
+qboolean CL_TryConnectAddress (char *address)
+{
+	return CL_ConnectUsing (address, NET_ConnectAddress);
+}
+#endif
+
+void CL_EstablishConnection (char *host)
+{
+	if (cls.state != ca_dedicated && !cls.demoplayback && !CL_TryConnect (host))
+		Host_Error ("CL_Connect: connect failed\n");
 }
 
 /*
@@ -281,6 +317,10 @@ void CL_SignonReply (void)
 			break;
 
 		case 3:	//just sets client.spawned = true
+#ifdef MENU_COOPERATIVE
+			MSG_WriteByte (&cls.message, clc_platform);
+			MSG_WriteByte (&cls.message, NET_RoomLocalPlatform ());
+#endif
 			MSG_WriteByte (&cls.message, clc_stringcmd);
 			MSG_WriteString (&cls.message, "begin");
 			Cache_Report ();		// print remaining memory
@@ -288,7 +328,10 @@ void CL_SignonReply (void)
 
 		case 4:
 		{
-			LoadingScreen_Finish();
+			if (cl.match_loading)
+				MSG_WriteByte (&cls.message, clc_matchready);
+			else
+				LoadingScreen_Finish ();
 			SCR_EndLoadingPlaque ();		// allow normal screen updates
 			break;
 		}
@@ -623,7 +666,7 @@ void CL_RelinkEntities (void)
 	for (i=0 ; i<3 ; i++)
 		cl.velocity[i] = cl.mvelocity[1][i] + frac * (cl.mvelocity[0][i] - cl.mvelocity[1][i]);
 
-	if (cls.demoplayback)
+	if (cls.demoplayback || cl.viewentity != cl.playerentity)
 	{
 	// interpolate the angles
 		for (j=0 ; j<3 ; j++)
@@ -634,6 +677,29 @@ void CL_RelinkEntities (void)
 			else if (d < -180)
 				d += 360;
 			cl.viewangles[j] = cl.mviewangles[1][j] + frac*d;
+		}
+	}
+
+	// Lerp spectator cameras
+	if (cl.viewentity != cl.playerentity && !cls.demoplayback && !cl_nolerp.value)
+	{
+		float angle, blend;
+
+		blend = 1.0f - expf(-18.0f * host_frametime);
+		for (j = 0; j < 3; j++)
+		{
+			d = cl.viewangles[j] - cl.spectator_angles[j];
+			if (d > 180)
+				d -= 360;
+			if (d < -180)
+				d += 360;
+
+			angle = cl.spectator_angles[j] + blend * d;
+			if (angle > 180)
+				angle -= 360;
+			if (angle < -180)
+				angle += 360;
+			cl.viewangles[j] = cl.spectator_angles[j] = angle;
 		}
 	}
 
@@ -656,23 +722,6 @@ void CL_RelinkEntities (void)
             ent->translate_start_time = 0;
             ent->rotate_start_time    = 0;
 			continue;
-		}
-
-		// shpuld: if brush model is at 0 with no angle changes, we can draw it with world
-		if (ent->model->type == mod_brush && cl_numstaticbrushmodels < MAX_VISEDICTS)
-		{
-			if (ent->msg_origins[0][0] == 0 &&
-				ent->msg_origins[0][1] == 0 &&
-				ent->msg_origins[0][2] == 0 &&
-				ent->msg_angles[0][0] == 0 &&
-				ent->msg_angles[0][1] == 0 &&
-				ent->msg_angles[0][2] == 0 &&
-				(ent->rendermode == 0 || ent->rendermode == TEX_SOLID || ent->rendermode == TEX_TEXTURE))
-			{
-				cl_staticbrushmodels[cl_numstaticbrushmodels] = ent;
-				cl_numstaticbrushmodels++;
-				continue;
-			}
 		}
 
 		VectorCopy (ent->origin, oldorg);
@@ -722,6 +771,16 @@ void CL_RelinkEntities (void)
 
 		}
 		
+		if (ent->model->type == mod_brush && !(ent->effects & EF_NODRAW) &&
+			cl_numstaticbrushmodels < MAX_VISEDICTS &&
+			VectorCompare(ent->origin, vec3_origin) && VectorCompare(ent->angles, vec3_origin) &&
+			(ent->rendermode == 0 || ent->rendermode == TEX_SOLID || ent->rendermode == TEX_TEXTURE))
+		{
+			cl_staticbrushmodels[cl_numstaticbrushmodels++] = ent;
+			ent->forcelink = false;
+			continue;
+		}
+
 // rotate binary objects locally
 
 		if (ent->model->flags & EF_ROTATE) {
@@ -755,9 +814,9 @@ void CL_RelinkEntities (void)
 				smokeorg[2] += cl.viewheight; // account for beta maps
 				VectorCopy(smokeorg,start);
 
-				right_offset	 = sv_player->v.Flash_Offset[0];
-				up_offset		 = sv_player->v.Flash_Offset[1];
-				forward_offset 	 = sv_player->v.Flash_Offset[2];
+				right_offset = cl.flash_offset[0];
+				up_offset = cl.flash_offset[1];
+				forward_offset = cl.flash_offset[2];
 				 
 				right_offset	= right_offset/1000;
 				up_offset		= up_offset/1000;
@@ -998,8 +1057,10 @@ int CL_ReadFromServer (void)
 
 	do
 	{
-		ret = CL_GetMessage ();
+		ret = CL_TakeLoadingMessage () ? 1 : CL_GetMessage ();
 
+		if (ret == -1 && LoadingScreen_IsActive ())
+			Host_EndGame ("Server disconnected while loading\n");
 		if (ret == -1)
 			Host_Error ("CL_ReadFromServer: lost server connection");
 		if (!ret)
@@ -1040,13 +1101,17 @@ void CL_SendCmd (void)
 {
 	usercmd_t		cmd;
 	float		move_limit, move_speed;
+	qboolean	have_usercmd = true;
 
 	CL_SavePending(false);
 
 	if (cls.state != ca_connected)
 		return;
 
-	if (cls.signon == SIGNONS)
+#ifdef MENU_COOPERATIVE
+	have_usercmd = !NET_RoomInLobby ();
+#endif
+	if (cls.signon == SIGNONS && !cl.match_loading && have_usercmd)
 	{
 	// get basic movement from keyboard
 		CL_BaseMove (&cmd);
@@ -1055,7 +1120,7 @@ void CL_SendCmd (void)
 		if (!in_disable_analog.value)
 			IN_Move (&cmd);
 
-		move_limit = sv_player->v.maxspeed;
+		move_limit = cl.maxspeed;
 
 		if (waypoint_mode.value)
 			move_limit *= 1.5f;
@@ -1177,6 +1242,7 @@ void CL_Init (void)
 	Cvar_RegisterVariable (&m_forward);
 	Cvar_RegisterVariable (&m_side);
 
+	Cvar_RegisterVariable (&cl_chat_enabled);
 	Cvar_RegisterVariable (&cl_hitmarkers);
 	Cvar_RegisterVariable (&cl_colorblind);
 	Cvar_RegisterVariable (&cl_textopacity);

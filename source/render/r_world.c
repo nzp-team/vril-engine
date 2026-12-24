@@ -21,6 +21,7 @@
 #include "../nzportable_def.h"
 
 static r_world_layout_t world_layout;
+static unsigned int world_chainframe;
 static qboolean world_separate_arrays, world_hardware_clipping;
 
 typedef struct {
@@ -696,6 +697,10 @@ R_WorldFrustumCheck(mnode_t * node, int planes)
 static void
 R_ChainWorldSurface(msurface_t * surface, int intersections)
 {
+    if (surface->world_chainframe == world_chainframe)
+        return;
+    surface->world_chainframe = world_chainframe;
+
     surface->flags &= ~SURF_NEEDSCLIPPING;
     if (intersections)
         surface->flags |= SURF_NEEDSCLIPPING;
@@ -859,6 +864,7 @@ R_DrawWorld(void)
     entity.model = cl.worldmodel;
     VectorCopy(r_refdef.vieworg, modelorg);
     currententity = &entity;
+    ++world_chainframe;
     Hyena_SetColor(1, 1, 1, 1);
     R_ClearLightmapChains();
     R_ClearWorldBatches();

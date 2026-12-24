@@ -382,6 +382,7 @@ typedef struct model_s
 	cache_user_t	cache;		// only access through Mod_Extradata
 
 	int 		bspversion; //Diabolickal HLBSP
+	unsigned short	submodel_crc;
 
 } model_t;
 

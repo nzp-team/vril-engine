@@ -50,6 +50,38 @@ extern int				m_previous_state;
 #define m_gyro			24
 #define m_storage       25
 #define m_pressure      26
+#define m_cooperative   27
+#define m_adhoc         28
+#define m_coop_join     29
+#define m_coop_wait     30
+
+#if !defined(__EMSCRIPTEN__) && (defined(PLATFORM_SDL) || defined(PSP) || defined(__PSP2__) || defined(__3DS__) || defined(PLATFORM_PS3) || defined(PLATFORM_PS4) || defined(PLATFORM_XBOX))
+#define MENU_COOPERATIVE
+#endif
+
+#ifdef MENU_COOPERATIVE
+void Menu_CoopNetwork_Set (void);
+void Menu_CoopLaunchFailed (char *error);
+void Menu_CoopConnectedLobby (qboolean hosting, char *map);
+void Menu_Lobby_CountdownSound (float remaining);
+qboolean Menu_CoopNameKey (int key);
+#ifdef PLATFORM_SDL
+void Menu_CoopNameText (const char *text);
+#endif
+#ifdef PLATFORM_KEYBOARD_OSK
+void Menu_CoopNameOSKClosed (qboolean accepted);
+#endif
+qboolean Menu_CoopBack (void);
+void Menu_CoopHostCommands (void);
+void Menu_Lobby_SetStrings (void);
+void Menu_Lobby_SetBack (void);
+char *Menu_GameModeName (int mode);
+char *Menu_DifficultyName (int difficulty);
+void Menu_CoopWait_Draw (void);
+void Menu_DrawLobbyPlayers (int x, int y, int width, int bots);
+extern char *gamemode, *difficulty, *magic, *headshotonly, *fastrounds;
+extern char startround[8], hordesize[8];
+#endif
 ///////////////////////////
 ///////////////////////////
 ///////////////////////////
@@ -151,7 +183,7 @@ extern char*            game_build_date;
 // Loading screens
 extern int          	loadingScreen;
 extern qboolean         loadscreeninit;
-void LoadingScreen_Begin(const char *map_name);
+void LoadingScreen_Begin(const char *map_name, const char *map_title, const char *mode, qboolean wait_for_input);
 qboolean LoadingScreen_IsActive(void);
 qboolean LoadingScreen_IsWaiting(void);
 qboolean LoadingScreen_IntroComplete(void);
@@ -232,6 +264,7 @@ extern cvar_t 			sv_magic;
 extern cvar_t 			sv_headshotonly;
 extern cvar_t 			sv_maxai;
 extern cvar_t 			sv_fastrounds;
+extern cvar_t 			sv_botcount;
 
 extern int menu_paus_submenu;
 
@@ -291,7 +324,7 @@ void Menu_DrawOptionButton(int order, char* selection_name);
 void Menu_DrawControllerGlyphPreview(int order);
 #endif
 void Menu_DrawOptionSlider(int order, int button_index, float min_option_value, float max_option_value, cvar_t option, char* _option_string, qboolean zero_to_one, qboolean draw_option_string, float increment_amount);
-void Menu_DrawLobbyInfo (char* bsp_name, char* info_gamemode, char* info_difficulty, char* info_startround, char* info_magic, char* info_headshotonly, char* info_fastrounds, char* info_hordesize);
+void Menu_DrawLobbyInfo (const char *bsp_name, const char *info_gamemode, const char *info_difficulty, const char *info_startround, const char *info_magic, const char *info_headshotonly, const char *info_fastrounds, const char *info_hordesize, float countdown);
 void Menu_DrawOptionKey (int order, char *current_bind);
 void Menu_DrawBuildDate ();
 void Menu_DrawDivider (float order);
@@ -320,6 +353,8 @@ void Menu_Exit_Set(void);
 void Menu_GameOptions_Set(void);
 void Menu_CustomMaps_Set(void);
 void Menu_Lobby_Set(void);
+void Menu_SoloReturnToLobby (const char *map);
+qboolean Menu_LobbyReturnFromMaps (void);
 void Menu_GameSettings_Set(void);
 void Menu_Bios_Set(void);
 void Menu_Video_Set (void);

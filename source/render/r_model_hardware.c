@@ -496,25 +496,24 @@ Mod_AliasCacheValid(const aliashdr_t * header, size_t size, const mdl_t * input)
 } /* Mod_AliasCacheValid */
 
 static qboolean
-Mod_RestoreAlias(model_t * model, const mdl_t * input, uint32_t crc)
+Mod_RestoreAlias(model_t * model, const mdl_t * input, uint32_t crc, int highmark)
 {
     asset_cache_data_t entry;
     alias_cache_header_t prefix;
-    const aliashdr_t * stored;
+    aliashdr_t * stored;
     int i;
 
     if (!AssetCache_Load(ASSET_CACHE_MODEL, model->name, crc, Mod_AliasCacheVariant(), &entry)) return false;
 
     if (entry.size < sizeof(prefix) + sizeof(*stored)) goto invalid;
     memcpy(&prefix, entry.data, sizeof(prefix));
-    stored = (const aliashdr_t *) ((const byte *) entry.data + sizeof(prefix));
+    stored = (aliashdr_t *) ((byte *) entry.data + sizeof(prefix));
     if (prefix.bytes != entry.size - sizeof(prefix) || !Mod_AliasCacheValid(stored, prefix.bytes, input))
         goto invalid;
     for (i = 0; i < 3; ++i)
         if (!isfinite(prefix.mins[i]) || !isfinite(prefix.maxs[i]) || prefix.mins[i] > prefix.maxs[i]) goto invalid;
     if (mod_building_cache) { free(entry.data); return true; }
-    pheader = Hunk_AllocName(prefix.bytes, loadname);
-    memcpy(pheader, stored, prefix.bytes);
+    pheader = stored;
     pheader->model = model;
     Mod_LoadAllSkins(LittleLong(input->numskins), (daliasskintype_t *) (input + 1));
     model->flags     = LittleLong(input->flags);
@@ -524,8 +523,9 @@ Mod_RestoreAlias(model_t * model, const mdl_t * input, uint32_t crc)
     memcpy(model->mins, prefix.mins, sizeof(prefix.mins));
     memcpy(model->maxs, prefix.maxs, sizeof(prefix.maxs));
     model->radius = RadiusFromBounds(model->mins, model->maxs);
-    Cache_Alloc(&model->cache, prefix.bytes, loadname);
-    memcpy(model->cache.data, pheader, prefix.bytes);
+    Hunk_FreeToHighMark(highmark);
+    pheader = Cache_Alloc(&model->cache, prefix.bytes, loadname);
+    memcpy(pheader, stored, prefix.bytes);
     free(entry.data);
     return true;
 
@@ -558,7 +558,7 @@ Mod_StoreAlias(model_t * model, uint32_t crc, size_t bytes)
     return stored_ok;
 }
 
-static qboolean Mod_LoadAliasModelInternal(model_t *mod, void *buffer)
+static qboolean Mod_LoadAliasModelInternal(model_t *mod, void *buffer, int highmark)
 {
 	int					i, j;
 	mdl_t				*pinmodel;
@@ -607,7 +607,7 @@ static qboolean Mod_LoadAliasModelInternal(model_t *mod, void *buffer)
         source_crc = AssetCache_CRC32(buffer, com_filesize);
     start = Hunk_LowMark();
     pinmodel = (mdl_t *)buffer;
-    if (use_cache && Mod_RestoreAlias(mod, pinmodel, source_crc)) {
+    if (use_cache && Mod_RestoreAlias(mod, pinmodel, source_crc, highmark)) {
         Hunk_FreeToLowMark(start);
         return true;
     }
@@ -754,6 +754,7 @@ static qboolean Mod_LoadAliasModelInternal(model_t *mod, void *buffer)
         return stored_ok;
     }
 	
+	Hunk_FreeToHighMark (highmark);
 	Cache_Alloc (&mod->cache, total, loadname);
 	if (!mod->cache.data)
 		return false;
@@ -764,9 +765,9 @@ static qboolean Mod_LoadAliasModelInternal(model_t *mod, void *buffer)
 }
 
 
-void Mod_LoadAliasModel(model_t *mod, void *buffer)
+void Mod_LoadAliasModel(model_t *mod, void *buffer, int highmark)
 {
-    Mod_LoadAliasModelInternal(mod, buffer);
+    Mod_LoadAliasModelInternal(mod, buffer, highmark);
 }
 
 qboolean Mod_BuildAliasCache(const char *name)
@@ -794,7 +795,7 @@ qboolean Mod_BuildAliasCache(const char *name)
     COM_FileBase(model.name, loadname);
     loadmodel = &model;
     mod_building_cache = true;
-    prepared = Mod_LoadAliasModelInternal(&model, data);
+    prepared = Mod_LoadAliasModelInternal(&model, data, -1);
     mod_building_cache = false;
     loadmodel = saved_model; pheader = saved_header;
     Q_strlcpy(loadname, saved_name, sizeof(saved_name));

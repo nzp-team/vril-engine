@@ -15,7 +15,13 @@ emulator_pid=$!
 
 function cleanup()
 {
+	local deadline=$((SECONDS + 5))
+
 	kill -TERM -- "-${emulator_pid}" 2>/dev/null || true
+	while (( SECONDS < deadline )) && kill -0 -- "-${emulator_pid}" 2>/dev/null; do
+		sleep 0.1
+	done
+	kill -KILL -- "-${emulator_pid}" 2>/dev/null || true
 	wait "${emulator_pid}" 2>/dev/null || true
 }
 trap cleanup EXIT

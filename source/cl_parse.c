@@ -20,6 +20,11 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 // cl_parse.c  -- parse a message received from the server
 
 #include "nzportable_def.h"
+#include "menu/menu_defs.h"
+#include "net_room_listing.h"
+#ifdef MENU_COOPERATIVE
+#include "coop_room.h"
+#endif
 
 extern double hud_maxammo_starttime;
 extern double hud_maxammo_endtime;
@@ -28,7 +33,6 @@ extern int current_gamemode;
 extern cvar_t scr_whiteflash;
 qboolean 			crosshair_pulse_grenade;
 
-extern int EN_Find(int num,char *string);
 
 char *svc_strings[] =
 {
@@ -102,7 +106,15 @@ char *svc_strings[] =
 	[svc_lockerweapon] = "svc_lockerweapon",
 	[svc_inventory] = "svc_inventory",
 	[svc_progresslabel] = "svc_progresslabel",
-	[svc_gameovercamera] = "svc_gameovercamera"
+	[svc_gameovercamera] = "svc_gameovercamera",
+	[svc_playerstate] = "svc_playerstate",
+	[svc_spectator] = "svc_spectator",
+	[svc_matchloading] = "svc_matchloading",
+	[svc_cooplobby] = "svc_cooplobby",
+	[svc_chat] = "svc_chat",
+	[svc_playernotice] = "svc_playernotice",
+	[svc_entitybaselines] = "svc_entitybaselines",
+	[svc_submodelcrc] = "svc_submodelcrc"
 };
 
 //=============================================================================
@@ -217,81 +229,79 @@ void CL_ParseBSPDecal (void)
 	R_SpawnDecalBSP(pos, texname, decal_size);
 }
 
+static byte cl_loading_message[NET_MAXMESSAGE];
+static int cl_loading_message_size;
+
+void CL_ClearLoadingMessage (void)
+{
+	cl_loading_message_size = 0;
+}
+
+qboolean CL_TakeLoadingMessage (void)
+{
+	if (!cl_loading_message_size)
+		return false;
+
+	SZ_Clear (&net_message);
+	SZ_Write (&net_message, cl_loading_message, cl_loading_message_size);
+	CL_ClearLoadingMessage ();
+	return true;
+}
+
 /*
 ==================
 CL_KeepaliveMessage
 
-When the client is taking a long time to load stuff, send keepalive messages
-so the server doesn't disconnect.
+Allow extended precaching while connected to a remote server.
 ==================
 */
 void CL_KeepaliveMessage (void)
 {
-	double	time;
-	static double lastmsg;//BLUBSFIX, this was a float
-	int		ret;
-	sizebuf_t	old;
-	byte		olddata[8192];
+	static double lastmsg;
+	double time;
+	int ret, cursor, size;
+	qboolean badread;
+	sizebuf_t old, message;
+	byte nop = clc_nop;
 
-	if (sv.active)
-	{
-		//Con_Printf("Active Server...exit keepalive\n");
-		return;		// no need if server is local
-	}
-	if (cls.demoplayback)
-	{
-		//Con_Printf("Demo Playback...exit keepalive\n");
+	if (sv.active || cls.demoplayback)
 		return;
+
+	if (!cl_loading_message_size)
+	{
+		old = net_message;
+		cursor = msg_readcount;
+		badread = msg_badread;
+		net_message.data = cl_loading_message;
+		net_message.maxsize = sizeof(cl_loading_message);
+		net_message.cursize = 0;
+
+		do
+			ret = CL_GetMessage ();
+		while (ret == 2);
+
+		size = net_message.cursize;
+		net_message = old;
+		msg_readcount = cursor;
+		msg_badread = badread;
+
+		if (ret == -1 || (ret == 1 && size == 1 && cl_loading_message[0] == svc_disconnect))
+			Host_EndGame ("Server disconnected while loading\n");
+
+		// Parse reliable messages after the current sign-on packet.
+		if (ret == 1)
+			cl_loading_message_size = size;
 	}
 
-// read messages from server, should just be nops
-	old = net_message;
-#ifdef PSP_VFPU
-	memcpy_vfpu(olddata, net_message.data, net_message.cursize);
-#else
-	memcpy(olddata, net_message.data, net_message.cursize);
-#endif // PSP_VFPU
-
-	do
-	{
-		ret = CL_GetMessage ();
-		switch (ret)
-		{
-		default:
-			Host_Error ("CL_KeepaliveMessage: CL_GetMessage failed");
-		case 0:
-			break;	// nothing waiting
-		case 1:
-			Host_Error ("CL_KeepaliveMessage: received a message");
-			break;
-		case 2:
-			if (MSG_ReadByte() != svc_nop)
-				Host_Error ("CL_KeepaliveMessage: datagram wasn't a nop");
-			break;
-		}
-	} while (ret);
-
-	net_message = old;
-#ifdef PSP_VFPU
-	memcpy_vfpu(net_message.data, olddata, net_message.cursize);
-#else
-	memcpy(net_message.data, olddata, net_message.cursize);
-#endif // PSP_VFPU
-
-// check time
 	time = Sys_FloatTime ();
-	if (time - lastmsg < 5)
+	if (time - lastmsg < 5 || !NET_CanSendMessage (cls.netcon))
 		return;
-	//Con_Printf("Time since last keepAlive msg = %f\n",time - lastmsg);
 
 	lastmsg = time;
-
-// write out a nop
-	Con_Printf ("--> client to server keepalive\n");
-
-	MSG_WriteByte (&cls.message, clc_nop);
-	NET_SendMessage (cls.netcon, &cls.message);
-	SZ_Clear (&cls.message);
+	memset (&message, 0, sizeof(message));
+	message.data = &nop;
+	message.maxsize = message.cursize = sizeof(nop);
+	NET_SendMessage (cls.netcon, &message);
 }
 
 /*
@@ -313,15 +323,6 @@ void CL_UpdateLoadingScreen(qboolean force)
 	last_update_time = current_time;
 }
 
-int has_pap;
-int has_perk_revive;
-int has_perk_juggernog;
-int has_perk_speedcola;
-int has_perk_doubletap;
-int has_perk_staminup;
-int has_perk_flopper;
-int has_perk_deadshot;
-int has_perk_mulekick;
 void CL_ParseServerInfo (void)
 {
 	char	*str;
@@ -343,13 +344,11 @@ void CL_ParseServerInfo (void)
 
 // parse protocol version number
 	i = MSG_ReadLong ();
-	if (i != PROTOCOL_VERSION && !(cls.demoplayback && (i >= PROTOCOL_LONG_PERKS && i < PROTOCOL_VERSION)))
+	if (i != PROTOCOL_VERSION)
 	{
 		Con_Printf ("Server returned version %i, not %i", i, PROTOCOL_VERSION);
 		return;
 	}
-
-	cl.protocol = i;
 
 // parse maxclients
 	cl.maxclients = MSG_ReadByte ();
@@ -358,7 +357,9 @@ void CL_ParseServerInfo (void)
 		Con_Printf("Bad maxclients (%u) from server\n", cl.maxclients);
 		return;
 	}
-	cl.scores = Hunk_AllocName (cl.maxclients*sizeof(*cl.scores), "scores");
+	cl.score_slots = MSG_ReadByte ();
+	if (cl.score_slots < cl.maxclients || cl.score_slots > MAX_SCOREBOARD)
+		Host_Error("Bad scoreboard slot count");
 
 // parse gametype
 	cl.gametype = MSG_ReadByte ();
@@ -380,17 +381,6 @@ void CL_ParseServerInfo (void)
 // precache models
 	for (i=0 ; i<NUM_MODELINDEX ; i++)
 		cl_modelindex[i] = -1;
-
-	has_pap = EN_Find(0,"perk_pap");
-	has_perk_revive = EN_Find(0, "perk_revive");
-	has_perk_juggernog = EN_Find(0, "perk_juggernog");
-	has_perk_speedcola = EN_Find(0, "perk_speed");
-	has_perk_doubletap = EN_Find(0, "perk_double");
-	has_perk_staminup = EN_Find(0, "perk_staminup");
-	has_perk_flopper = EN_Find(0, "perk_flopper");
-	has_perk_deadshot = EN_Find(0, "perk_deadshot");
-	has_perk_mulekick = EN_Find(0, "perk_mule");
-
 
 // precache models
 	memset (cl.model_precache, 0, sizeof(cl.model_precache));
@@ -533,15 +523,13 @@ relinked.  Other attributes can change without relinking.
 */
 int	bitcounts[16];
 
-void CL_ParseUpdate (int bits)
+static void CL_ParseEntityUpdate (int num, int bits)
 {
 	int			i;
 	model_t		*model;
 	int			modnum;
 	qboolean	forcelink;
 	entity_t	*ent;
-	int			num;
-    //int		    skin;
 
 	if (cls.signon == SIGNONS - 1)
 	{	// first update is the final signon stage
@@ -549,32 +537,6 @@ void CL_ParseUpdate (int bits)
 		cls.signon = SIGNONS;
 		CL_SignonReply (); //disabling this temp-mortem
 	}
-	//Con_Printf("2\n");
-
-
-	if (bits & U_MOREBITS)
-	{
-		i = MSG_ReadByte ();
-		bits |= (i<<8);
-	}
-
-	// Tomaz - QC Control Begin
-	if (bits & U_EXTEND1)
-	{
-		bits |= MSG_ReadByte() << 16;
-
-		if (bits & U_EXTEND2)
-		{
-			bits |= MSG_ReadByte() << 24;
-		}
-	}
-	// Tomaz - QC Control End
-
-	if (bits & U_LONGENTITY)
-		num = MSG_ReadShort ();
-	else
-		num = MSG_ReadByte ();
-
 	ent = CL_EntityNum (num);
 
 	for (i=0 ; i<16 ; i++)
@@ -627,8 +589,8 @@ void CL_ParseUpdate (int bits)
 		ent->colormap = vid.colormap;
 	else
 	{
-		if (i > cl.maxclients)
-			Sys_Error ("i >= cl.maxclients");
+		if (i > cl.score_slots)
+			Sys_Error ("i >= cl.score_slots");
 	}
 
 	if (bits & U_SKIN)
@@ -670,6 +632,15 @@ void CL_ParseUpdate (int bits)
 		ent->msg_angles[0][2] = MSG_ReadAngle();
 	else
 		ent->msg_angles[0][2] = ent->baseline.angles[2];
+	if (num > 0 && num <= cl.score_slots)
+	{
+		scoreboard_t *score = &cl.scores[num - 1];
+
+		VectorCopy(ent->msg_origins[0], score->marker_origin);
+		score->marker_height = model ? model->maxs[2] + 8 : DEFAULT_VIEWHEIGHT + 8;
+		score->marker_until = realtime + 1.0;
+	}
+
 // Tomaz - QC Alpha Scale Glow Begin
 	if (bits & U_RENDERAMT)
 	    ent->renderamt = MSG_ReadFloat();
@@ -735,6 +706,44 @@ void CL_ParseBaseline (entity_t *ent)
 	}
 }
 
+static void CL_ParseUpdate (int bits)
+{
+	int num;
+
+	if (bits & U_MOREBITS)
+		bits |= MSG_ReadByte () << 8;
+	if (bits & U_EXTEND1)
+	{
+		bits |= MSG_ReadByte () << 16;
+		if (bits & U_EXTEND2)
+			bits |= MSG_ReadByte () << 24;
+	}
+
+	num = (bits & U_LONGENTITY) ? MSG_ReadShort () : MSG_ReadByte ();
+	if (msg_badread || num <= 0 || num >= MAX_EDICTS)
+		Host_Error ("Invalid entity update number");
+	CL_ParseEntityUpdate (num, bits);
+}
+
+static void CL_ParseEntityBaselines (void)
+{
+	int count, block, mask, bit;
+
+	count = MSG_ReadByte ();
+	if (count < 0 || count > (MAX_EDICTS + ENTITY_BASELINE_BLOCK_SIZE - 1) / ENTITY_BASELINE_BLOCK_SIZE)
+		Host_Error ("Invalid entity baseline block count");
+	while (count--)
+	{
+		block = MSG_ReadByte () * ENTITY_BASELINE_BLOCK_SIZE;
+		mask = (unsigned short)MSG_ReadShort ();
+		if (msg_badread || block < 0 || block >= MAX_EDICTS || (!block && (mask & 1)))
+			Host_Error ("Invalid entity baseline block");
+		for (bit = 0; bit < ENTITY_BASELINE_BLOCK_SIZE; bit++)
+			if (mask & (1 << bit))
+				CL_ParseEntityUpdate (block + bit, 0);
+	}
+}
+
 /*
 ==================
 CL_ParseClientdata
@@ -744,20 +753,17 @@ Server information pertaining to this client only
 */
 void CL_ParseClientdata (int bits)
 {
-	int		i, s;
+	int		i, s, viewdata;
+
+	viewdata = MSG_ReadByte ();
 
 	if (bits & SU_VIEWHEIGHT)
 		cl.viewheight = MSG_ReadChar ();
 	else
 		cl.viewheight = DEFAULT_VIEWHEIGHT;
 
-
-	if (bits & SU_IDEALPITCH)
-		MSG_ReadChar ();
-
-
 	if (bits & SU_PERKS)
-		i = cl.protocol == PROTOCOL_LONG_PERKS ? MSG_ReadLong() : (MSG_ReadShort() & 0xffff);
+		i = MSG_ReadCompactStat () & 0xffff;
 	else
 		i = 0;
 	if (cl.perks != i)
@@ -811,13 +817,13 @@ void CL_ParseClientdata (int bits)
 		cl.stats[STAT_WEAPONSKIN] = 0;
 
 	// Weapon model index
-	i = MSG_ReadShort();
+	i = (viewdata & VIEWDATA_WIDE_MODEL) ? MSG_ReadShort () : MSG_ReadByte ();
 	if (cl.stats[STAT_WEAPON] != i)
 		cl.stats[STAT_WEAPON] = i;
 
 
 	if (bits & SU_GRENADES)
-		i = MSG_ReadLong ();
+		i = MSG_ReadCompactStat ();
 	else
 		i = 0;
 
@@ -827,7 +833,7 @@ void CL_ParseClientdata (int bits)
 		cl.stats[STAT_GRENADES] = i;
 	}
 
-	i = MSG_ReadShort ();
+	i = MSG_ReadCompactStat ();
 	if (cl.stats[STAT_PRIGRENADES] != i)
 	{
 		HUD_Change_time = Sys_FloatTime() + 7;
@@ -835,25 +841,25 @@ void CL_ParseClientdata (int bits)
 	}
 
 
-	i = MSG_ReadShort ();
+	i = MSG_ReadCompactStat ();
 	if (cl.stats[STAT_SECGRENADES] != i)
 	{
 		HUD_Change_time = Sys_FloatTime() + 7;
 		cl.stats[STAT_SECGRENADES] = i;
 	}
 
-	i = MSG_ReadShort ();
+	i = MSG_ReadCompactStat ();
 	if (cl.stats[STAT_HEALTH] != i)
 		cl.stats[STAT_HEALTH] = i;
 
-	i = MSG_ReadShort ();
+	i = MSG_ReadCompactStat ();
 	if (cl.stats[STAT_AMMO] != i)
 	{
 		HUD_Change_time = Sys_FloatTime() + 7;
 		cl.stats[STAT_AMMO] = i;
 	}
 
-	i = MSG_ReadShort ();
+	i = MSG_ReadCompactStat ();
 	if (cl.stats[STAT_CURRENTMAG] != i)
 	{
 		HUD_Change_time = Sys_FloatTime() + 7;
@@ -879,52 +885,75 @@ void CL_ParseClientdata (int bits)
 	if (cl.stats[STAT_ROUNDCHANGE] != i)
 		cl.stats[STAT_ROUNDCHANGE] = i;
 
-	if (cl.protocol > PROTOCOL_FIRE_SALE_STAT) {
-		cl.stats[STAT_POWERUP_ICONS] = MSG_ReadShort () & 0xffff;
-	} else {
-		int icons = cl.stats[STAT_POWERUP_ICONS] & PU_ICON_FIRESALE;
-		if (MSG_ReadByte ())
-			icons |= PU_ICON_DOUBLEPOINTS;
-		if (MSG_ReadByte ())
-			icons |= PU_ICON_INSTAKILL;
-		cl.stats[STAT_POWERUP_ICONS] = icons;
+	cl.stats[STAT_POWERUP_ICONS] = (viewdata & VIEWDATA_POWERUPS) ? MSG_ReadShort () & 0xffff : 0;
+
+	cl.progress_bar = (viewdata & VIEWDATA_PROGRESS) ? MSG_ReadByte () : 0;
+
+	if (viewdata & VIEWDATA_SECONDARY)
+	{
+		cl.stats[STAT_WEAPON2] = MSG_ReadShort ();
+		cl.stats[STAT_WEAPON2SKIN] = MSG_ReadByte ();
+		cl.stats[STAT_WEAPON2FRAME] = MSG_ReadByte ();
+		cl.stats[STAT_CURRENTMAG2] = MSG_ReadCompactStat ();
+		cl.stats[STAT_VIEWMODEL2_EFFECTS] = MSG_ReadShort ();
+	}
+	else
+	{
+		cl.stats[STAT_WEAPON2] = 0;
+		cl.stats[STAT_WEAPON2SKIN] = 0;
+		cl.stats[STAT_WEAPON2FRAME] = 0;
+		cl.stats[STAT_CURRENTMAG2] = 0;
+		cl.stats[STAT_VIEWMODEL2_EFFECTS] = 0;
 	}
 
-	i = MSG_ReadByte ();
-	if (cl.progress_bar != i)
-		cl.progress_bar = i;
+	cl.stats[STAT_VIEWMODEL_EFFECTS] = (viewdata & VIEWDATA_EFFECTS) ? MSG_ReadShort () : 0;
 
-	i = MSG_ReadShort ();
-	if (cl.stats[STAT_WEAPON2] != i)
-		cl.stats[STAT_WEAPON2] = i;
+	if (viewdata & VIEWDATA_GUNGAME)
+	{
+		cl.stats[STAT_GUNGAME_IDX] = MSG_ReadByte ();
+		cl.stats[STAT_GUNGAME_SCOREGOAL] = MSG_ReadShort ();
+	}
+	else
+	{
+		cl.stats[STAT_GUNGAME_IDX] = 0;
+		cl.stats[STAT_GUNGAME_SCOREGOAL] = 0;
+	}
 
-	i = MSG_ReadByte ();
-	if (cl.stats[STAT_WEAPON2SKIN] != i)
-		cl.stats[STAT_WEAPON2SKIN] = i;
+	cl.stats[STAT_FACINGENEMY] = (bits & SU_FACINGENEMY) != 0;
 
-	i = MSG_ReadByte ();
-	if (cl.stats[STAT_WEAPON2FRAME] != i)
-		cl.stats[STAT_WEAPON2FRAME] = i;
+	cl.maxspeed = (viewdata & VIEWDATA_WIDE_SPEED) ? MSG_ReadFloat() : MSG_ReadByte ();
 
-	i = MSG_ReadShort ();
-	if (cl.stats[STAT_CURRENTMAG2] != i)
-		cl.stats[STAT_CURRENTMAG2] = i;
-
-	i = MSG_ReadShort ();
-	if (cl.stats[STAT_VIEWMODEL_EFFECTS] != i)
-		cl.stats[STAT_VIEWMODEL_EFFECTS] = i;
-
-	i = MSG_ReadShort ();
-	if (cl.stats[STAT_VIEWMODEL2_EFFECTS] != i)
-		cl.stats[STAT_VIEWMODEL2_EFFECTS] = i;
-
-	i = MSG_ReadByte ();
-	if (cl.stats[STAT_GUNGAME_IDX] != i)
-		cl.stats[STAT_GUNGAME_IDX] = i;
-
-	i = MSG_ReadShort ();
-	if (cl.stats[STAT_GUNGAME_SCOREGOAL] != i)
-		cl.stats[STAT_GUNGAME_SCOREGOAL] = i;
+	if (viewdata & VIEWDATA_METADATA)
+	{
+		cl.viewdata_sequence = (unsigned short)MSG_ReadShort();
+		Q_strncpyz(cl.weapon_name, MSG_ReadString(), sizeof(cl.weapon_name));
+		for (i = 0; i < 3; i++)
+			cl.viewdata_ads_offset[i] = MSG_ReadFloat();
+		cl.viewdata_ack_pending = true;
+	}
+	if (cl.stats[STAT_ZOOM] == 1 || cl.stats[STAT_ZOOM] == 2)
+	{
+		VectorCopy(cl.viewdata_ads_offset, cl.ads_offset);
+	}
+	else
+	{
+		VectorClear(cl.ads_offset);
+	}
+	if (bits & SU_FLASH)
+	{
+		for (i = 0; i < 3; i++)
+			cl.flash_offset[i] = MSG_ReadFloat();
+		cl.flash_size = MSG_ReadFloat();
+	}
+	else
+	{
+		cl.flash_size = 0;
+	}
+	if (bits & SU_AIMSNAP)
+	{
+		cl.viewangles[PITCH] = MSG_ReadPreciseAngle();
+		cl.viewangles[YAW] = MSG_ReadPreciseAngle();
+	}
 }
 
 /*
@@ -989,7 +1018,7 @@ void CL_ParseWeaponFire (void)
 	vec3_t		kick;
 	int recoil_rate = MSG_ReadLong();
 	return_time = recoil_rate > 0 ? 60.0 / recoil_rate : 0;
-	crosshair_spread_time = return_time + sv.time;
+	crosshair_spread_time = return_time + cl.time;
 
 	kick[0] = MSG_ReadCoord()/5;
 	kick[1] = MSG_ReadCoord()/5;
@@ -1010,6 +1039,10 @@ void CL_ParseLimbUpdate (void)
     int limb = MSG_ReadByte();
     int zombieent = MSG_ReadShort();
     int limbent = MSG_ReadShort();
+
+    if (zombieent <= 0 || zombieent >= MAX_EDICTS || limbent < 0 || limbent >= MAX_EDICTS)
+        return;
+
     switch (limb)
     {
         case 0://head
@@ -1038,6 +1071,8 @@ extern qboolean doubletap_has_damage_buff;
 extern int lock_viewmodel;
 void CL_ParseServerMessage (void)
 {
+	int			spectator = 0;
+	int			value;
 	int			cmd;
 	int			i;
 	int			useprint_cost;
@@ -1080,7 +1115,10 @@ void CL_ParseServerMessage (void)
 			continue;
 		}
 
-		SHOWNET(svc_strings[cmd]);
+		if (cmd < (int)(sizeof(svc_strings) / sizeof(svc_strings[0])) && svc_strings[cmd])
+		{
+			SHOWNET(svc_strings[cmd]);
+		}
 
 	// other commands
 		switch (cmd)
@@ -1097,14 +1135,50 @@ void CL_ParseServerMessage (void)
 			cl.mtime[0] = (double)MSG_ReadFloat ();
 			break;
 
-		case svc_clientdata:
-			i = MSG_ReadShort ();
-			CL_ParseClientdata (i);
+		case svc_spectator:
+		{
+			spectator = MSG_ReadByte();
+			if (spectator < 1 || spectator > cl.score_slots)
+				Host_Error("Invalid spectator target %d", spectator);
+			VectorCopy(cl.mviewangles[0], cl.mviewangles[1]);
+			for (i = 0; i < 3; i++)
+				cl.mviewangles[0][i] = MSG_ReadPreciseAngle();
+			if (spectator != cl.viewentity)
+			{
+				VectorCopy(cl.mviewangles[0], cl.mviewangles[1]);
+				VectorCopy(cl.mviewangles[0], cl.spectator_angles);
+			}
 			break;
+		}
+
+		case svc_clientdata:
+		{
+			int view;
+			qboolean changed;
+
+			view = spectator ? spectator : cl.playerentity;
+			changed = view != cl.viewentity;
+			cl.viewentity = view;
+			CL_ParseClientdata(MSG_ReadShort());
+			if (changed)
+			{
+				VectorCopy(cl.mvelocity[0], cl.mvelocity[1]);
+				VectorClear(cl.gun_kick);
+				cl.equipment_open = false;
+				cl.spectator_buttons = 0;
+#ifdef PLATFORM_SUPPORTS_TOUCH
+				if (IN_GetActiveDevice() == IN_DEVICE_TOUCH)
+					Touch_Clear();
+#endif
+				HUD_Change_time = Sys_FloatTime() + 7;
+			}
+			spectator = 0;
+			break;
+		}
 
 		case svc_version:
 			i = MSG_ReadLong ();
-			if (i != PROTOCOL_VERSION && !(cls.demoplayback && (i >= PROTOCOL_LONG_PERKS && i < PROTOCOL_VERSION)))
+			if (i != PROTOCOL_VERSION)
 				Host_Error ("CL_ParseServerMessage: Server is protocol %i instead of %i\n", i, PROTOCOL_VERSION);
 			break;
 
@@ -1116,6 +1190,47 @@ void CL_ParseServerMessage (void)
 			Con_Printf ("%s", MSG_ReadString ());
 			break;
 
+		case svc_chat:
+		{
+			int slot;
+			qboolean team;
+			char name[MAX_SCOREBOARDNAME];
+
+			slot = MSG_ReadByte ();
+			team = MSG_ReadByte ();
+			snprintf(name, sizeof(name), "%s", MSG_ReadString());
+			HUD_RegisterChat(slot, team, name, MSG_ReadString());
+			break;
+		}
+
+		case svc_submodelcrc:
+		{
+			unsigned short checksum;
+
+			checksum = (unsigned short)MSG_ReadShort ();
+			if (!msg_badread && cl.worldmodel && checksum != cl.worldmodel->submodel_crc)
+				Con_Printf("Warning: %s brush models differ from the server (local %04x, server %04x). Geometry may be missing or misplaced.\n",
+					cl.worldmodel->name, cl.worldmodel->submodel_crc, checksum);
+			break;
+		}
+
+		case svc_entitybaselines:
+			CL_ParseEntityBaselines ();
+			break;
+
+		case svc_playernotice:
+		{
+			int type, duration;
+			const char *name;
+
+			type = MSG_ReadByte ();
+			duration = MSG_ReadByte ();
+			name = MSG_ReadString ();
+			if (!msg_badread)
+				HUD_SetPlayerNotice(type, duration, name);
+			break;
+		}
+
 		case svc_centerprint:
 			HUD_CenterPrint (MSG_ReadString ());
 			break;
@@ -1123,7 +1238,7 @@ void CL_ParseServerMessage (void)
 		case svc_useprint:
 			useprint_index = MSG_ReadByte ();
 			useprint_cost = MSG_ReadShort ();
-			HUD_UsePrint (useprint_index, useprint_cost);
+			HUD_UsePrint(useprint_index, useprint_cost, MSG_ReadString ());
 			break;
 		case svc_registeruseprint:
 			useprint_index = MSG_ReadByte ();
@@ -1221,21 +1336,21 @@ void CL_ParseServerMessage (void)
 			screenflash_color = MSG_ReadByte();
 			i = MSG_ReadByte();
 			screenflash_type = MSG_ReadByte();
-			screenflash_duration = sv.time + ((screenflash_type & SCREENFLASH_CENTISECONDS) ? i / 100.0 : i);
+			screenflash_duration = cl.time + ((screenflash_type & SCREENFLASH_CENTISECONDS) ? i / 100.0 : i);
 			screenflash_type &= ~SCREENFLASH_CENTISECONDS;
 			screenflash_worktime = 0;
-			screenflash_starttime = sv.time;
+			screenflash_starttime = cl.time;
 
 			if (screenflash_color == SCREENFLASH_COLOR_WHITE && scr_whiteflash.value == 1)
 				screenflash_color = SCREENFLASH_COLOR_BLACK;
 			break;
 
 		case svc_bettyprompt:
-			bettyprompt_time = sv.time + 4;
+			bettyprompt_time = cl.time + 4;
 			break;
 
 		case svc_playername:
-			nameprint_time = sv.time + 11;
+			nameprint_time = cl.time + 11;
 			strcpy(player_name, MSG_ReadString());
 			break;
 
@@ -1253,7 +1368,7 @@ void CL_ParseServerMessage (void)
 			break;
 
 		case svc_setview:
-			cl.viewentity = MSG_ReadShort ();
+			cl.playerentity = cl.viewentity = MSG_ReadShort ();
 			break;
 
 		case svc_lightstyle:
@@ -1274,30 +1389,62 @@ void CL_ParseServerMessage (void)
 			break;
 
 		case svc_updatename:
+		{
+			char *name;
+
 			i = MSG_ReadByte ();
-			if (i >= cl.maxclients)
-				Host_Error ("CL_ParseServerMessage: svc_updatename > MAX_SCOREBOARD");
-			strcpy (cl.scores[i].name, MSG_ReadString ());
+			if (i < 0 || i >= cl.score_slots)
+				Host_Error ("CL_ParseServerMessage: bad name slot");
+			name = MSG_ReadString ();
+			if (!name[0])
+			{
+				cl.scores[i].playerstate = 0;
+				cl.scores[i].marker_until = 0;
+			}
+			Q_strncpyz(cl.scores[i].name, name, sizeof(cl.scores[i].name));
 			break;
+		}
 
 		case svc_updatepoints:
 			i = MSG_ReadByte ();
-			if (i >= cl.maxclients)
-				Host_Error ("CL_ParseServerMessage: svc_updatepoints > MAX_SCOREBOARD");
+			if (i < 0 || i >= cl.score_slots)
+				Host_Error ("CL_ParseServerMessage: bad points slot");
 			cl.scores[i].points = MSG_ReadLong ();
 			break;
 
 		case svc_updatekills:
 			i = MSG_ReadByte ();
-			if (i >= cl.maxclients)
-				Host_Error ("CL_ParseServerMessage: svc_updatepoints > MAX_SCOREBOARD");
+			if (i < 0 || i >= cl.score_slots)
+				Host_Error ("CL_ParseServerMessage: bad kills slot");
 			cl.scores[i].kills = MSG_ReadShort ();
 			break;
 
+		case svc_playerstate:
+		{
+			scoreboard_t *score;
+			int state;
+			i = MSG_ReadByte();
+			if (i < 0 || i >= cl.score_slots)
+				Host_Error("Invalid player state slot");
+			score = &cl.scores[i];
+			state = MSG_ReadByte();
+			if (score->playerstate != state)
+			{
+				if (!(state & PLAYERSTATE_DOWNED) || !(score->playerstate & PLAYERSTATE_DOWNED))
+					score->revive_wait = 0;
+				else if (!(score->playerstate & PLAYERSTATE_REVIVING))
+					score->revive_wait += (float)fmax(0, cl.time - score->revive_state_time);
+				score->revive_state_time = cl.time;
+				score->playerstate = state;
+				if (state & PLAYERSTATE_SPECTATOR)
+					score->marker_until = 0;
+			}
+			break;
+		}
 		case svc_updatescorestats:
 			i = MSG_ReadByte ();
-			if (i >= cl.maxclients)
-				Host_Error ("CL_ParseServerMessage: svc_updatescorestats > MAX_SCOREBOARD");
+			if (i < 0 || i >= cl.score_slots)
+				Host_Error ("CL_ParseServerMessage: bad score stats slot");
 			cl.scores[i].headshots = MSG_ReadShort ();
 			cl.scores[i].downs = MSG_ReadShort ();
 			cl.scores[i].revives = MSG_ReadShort ();
@@ -1326,16 +1473,35 @@ void CL_ParseServerMessage (void)
 
 		case svc_setpause:
 			{
-				cl.paused = MSG_ReadByte ();
+				i = MSG_ReadByte ();
+				cl.pause_allowed = (i & PAUSE_ALLOWED) != 0;
+				if (cl.paused != ((i & PAUSE_ACTIVE) != 0))
+				{
+					cl.paused = (i & PAUSE_ACTIVE) != 0;
+					if (cl.paused)
+						Music_Pause ();
+					else
+						Music_Resume ();
+				}
+			}
+			break;
 
-				if (cl.paused)
-				{
-					Music_Pause ();
-				}
-				else
-				{
-					Music_Resume ();
-				}
+		case svc_cooplobby:
+#ifdef MENU_COOPERATIVE
+			NET_RoomReadLobby ();
+#else
+			// A guest can connect by address without the co-op menu.
+			for (i = 0; i < 1 + (int)sizeof(coop_room_info_t); i++)
+				MSG_ReadByte ();
+#endif
+			break;
+
+		case svc_matchloading:
+			cl.match_loading = MSG_ReadByte () != 0;
+			if (!cl.match_loading && cls.signon == SIGNONS)
+			{
+				LoadingScreen_Finish ();
+				SCR_EndLoadingPlaque ();
 			}
 			break;
 
@@ -1353,14 +1519,7 @@ void CL_ParseServerMessage (void)
 			if (i < 0 || i >= MAX_CL_STATS)
 				Sys_Error ("svc_updatestat: %i is invalid", i);
 
-			int value = MSG_ReadLong ();
-			if (cl.protocol == PROTOCOL_FIRE_SALE_STAT && i == 29) {
-				cl.stats[STAT_POWERUP_ICONS] &= ~PU_ICON_FIRESALE;
-				if (value)
-					cl.stats[STAT_POWERUP_ICONS] |= PU_ICON_FIRESALE;
-				break;
-			}
-
+			value = MSG_ReadLong ();
 			if (i == STAT_EQUIPMENT && ((cl.stats[i] ^ value) & EQUIPMENT_UNDERBARREL_HINT))
 				cl.underbarrel_hint_until = Sys_FloatTime() + 4;
 

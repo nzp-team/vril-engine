@@ -20,6 +20,10 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 // sv_main.c -- server main program
 
 #include "nzportable_def.h"
+#include "menu/menu_defs.h"
+#ifdef MENU_COOPERATIVE
+#include "coop_room.h"
+#endif
 
 server_t		sv;
 server_static_t	svs;
@@ -36,6 +40,8 @@ cvar_t 	sv_startround = {"sv_startround", "0", true};
 cvar_t 	sv_magic = {"sv_magic", "1", true};
 cvar_t 	sv_headshotonly = {"sv_headshotonly", "0", true};
 cvar_t 	sv_fastrounds = {"sv_fastrounds", "0", true};
+cvar_t 	sv_botcount = {"sv_botcount", "0", true};
+cvar_t 	sv_bot_chat = {"sv_bot_chat", "1", true};
 cvar_t  sv_gameconfig = {"sv_gameconfig", "", true};
 cvar_t 	sv_spoofmonth = {"sv_spoofmonth", "0", true};
 
@@ -78,6 +84,8 @@ void SV_Init (void)
 	Cvar_RegisterVariable (&sv_magic);
 	Cvar_RegisterVariable (&sv_headshotonly);
 	Cvar_RegisterVariable (&sv_fastrounds);
+	Cvar_RegisterVariable (&sv_botcount);
+	Cvar_RegisterVariable (&sv_bot_chat);
 	Cvar_RegisterVariable (&sv_gameconfig);
 	Cvar_RegisterVariable (&sv_spoofmonth);
 
@@ -223,6 +231,56 @@ CLIENT SPAWNING
 ==============================================================================
 */
 
+extern cvar_t pausable;
+
+qboolean SV_CanPause (void)
+{
+	int i, players = 0;
+
+	if (!pausable.value)
+		return false;
+
+	for (i = 0; i < svs.maxclients; i++)
+	{
+		if (svs.clients[i].active && !svs.clients[i].fake && ++players > 1)
+			return false;
+	}
+	return true;
+}
+
+static void SV_WritePause (sizebuf_t *message, qboolean allowed)
+{
+	int flags = 0;
+
+	if (allowed)
+		flags = PAUSE_ALLOWED | (sv.paused ? PAUSE_ACTIVE : 0);
+
+	MSG_WriteByte (message, svc_setpause);
+	MSG_WriteByte (message, flags);
+}
+
+void SV_SetPaused (qboolean paused)
+{
+	sv.paused = paused;
+	SV_WritePause (&sv.reliable_datagram, sv.pause_allowed);
+}
+
+void SV_UpdatePause (void)
+{
+	qboolean allowed = SV_CanPause ();
+
+	if (allowed == sv.pause_allowed)
+		return;
+
+	sv.pause_allowed = allowed;
+	SV_SetPaused (allowed && sv.paused);
+}
+
+qboolean SV_MenuPaused (void)
+{
+	return !isDedicated && cls.state == ca_connected && key_dest == key_menu_pause && sv.pause_allowed;
+}
+
 /*
 ================
 SV_SendServerinfo
@@ -243,6 +301,7 @@ void SV_SendServerinfo (client_t *client)
 	MSG_WriteByte (&client->message, svc_serverinfo);
 	MSG_WriteLong (&client->message, PROTOCOL_VERSION);
 	MSG_WriteByte (&client->message, svs.maxclients);
+	MSG_WriteByte (&client->message, svs.maxclientslimit);
 
 	if (!coop.value && deathmatch.value)
 		MSG_WriteByte (&client->message, GAME_DEATHMATCH);
@@ -261,6 +320,9 @@ void SV_SendServerinfo (client_t *client)
 		MSG_WriteString (&client->message, *s);
 	MSG_WriteByte (&client->message, 0);
 
+	MSG_WriteByte (&client->message, svc_submodelcrc);
+	MSG_WriteShort (&client->message, (short)sv.worldmodel->submodel_crc);
+
 // send music
 	MSG_WriteByte (&client->message, svc_cdtrack);
 	MSG_WriteByte (&client->message, sv.edicts->v.sounds);
@@ -270,11 +332,21 @@ void SV_SendServerinfo (client_t *client)
 	MSG_WriteByte (&client->message, svc_setview);
 	MSG_WriteShort (&client->message, NUM_FOR_EDICT(client->edict));
 
+	SV_WritePause (&client->message, SV_CanPause ());
+
+#ifdef MENU_COOPERATIVE
+	if (NET_RoomHoldGame ())
+	{
+		MSG_WriteByte (&client->message, svc_matchloading);
+		MSG_WriteByte (&client->message, true);
+	}
+#endif
 	MSG_WriteByte (&client->message, svc_signonnum);
 	MSG_WriteByte (&client->message, 1);
 
 	client->sendsignon = true;
 	client->spawned = false;		// need prespawn, spawn, etc
+	client->match_ready = false;
 }
 
 /*
@@ -345,6 +417,15 @@ void SV_ConnectClient (int clientnum)
 	SV_SendServerinfo (client);
 }
 
+int SV_FreeClientSlot (void)
+{
+	int i;
+
+	for (i = 0; i < svs.maxclients; i++)
+		if (!svs.clients[i].active)
+			return i;
+	return -1;
+}
 
 /*
 ===================
@@ -369,11 +450,12 @@ void SV_CheckForNewClients (void)
 	//
 	// init a new client structure
 	//
-		for (i=0 ; i<svs.maxclients ; i++)
-			if (!svs.clients[i].active)
-				break;
-		if (i == svs.maxclients)
-			Sys_Error ("no free clients");
+		i = SV_FreeClientSlot ();
+		if (i < 0)
+		{
+			NET_Close (ret);
+			continue;
+		}
 
 		svs.clients[i].netconnection = ret;
 		SV_ConnectClient (i);
@@ -381,7 +463,6 @@ void SV_CheckForNewClients (void)
 		net_activeconnections++;
 	}
 }
-
 
 /*
 ===============================================================================
@@ -461,7 +542,7 @@ given point.
 */
 byte *SV_FatPVS (vec3_t org)
 {
-	fatbytes = (sv.worldmodel->numleafs+31)>>3;
+	fatbytes = (sv.worldmodel->numleafs + 7) >> 3;
 	Q_memset (fatpvs, 0, fatbytes);
 	SV_AddToFatPVS (org, sv.worldmodel->nodes);
 	return fatpvs;
@@ -469,68 +550,80 @@ byte *SV_FatPVS (vec3_t org)
 
 //=============================================================================
 
-
 /*
 =============
 SV_WriteEntitiesToClient
 
 =============
 */
-void SV_WriteEntitiesToClient (edict_t	*clent, sizebuf_t *msg, qboolean nomap)
+static void SV_WriteEntitiesToClient (edict_t *clent, sizebuf_t *snapshot, qboolean nomap, qboolean players)
 {
-	int		e, i;
-	int		bits;
-	byte	*pvs;
-	vec3_t	org;
-	float	miss;
+	unsigned short baseline_masks[(MAX_EDICTS + ENTITY_BASELINE_BLOCK_SIZE - 1) / ENTITY_BASELINE_BLOCK_SIZE];
+	int		e, i, first, last, bits;
+	int		block, baseline_blocks, baseline_bytes, bytes;
+	byte	*pvs = NULL;
+	vec3_t	org, rendercolor;
+	float	miss, renderamt, rendermode;
+	eval_t	*val;
 	edict_t	*ent;
+	byte	update[48];
+	sizebuf_t packet = {0};
+	sizebuf_t *msg = &packet;
 
-	// Tomaz - QC Alpha Scale Glow Begin
-		eval_t  *val;
-		float	renderamt  = 0;
-		float	rendermode = 0;
+	packet.data = update;
+	packet.maxsize = sizeof(update);
 
-		float	rendercolor[3];
-		memset(rendercolor, 0, sizeof(rendercolor));
-	// Tomaz - QC Alpha Scale Glow End
-
-	// find the client's PVS
-	VectorAdd (clent->v.origin, clent->v.view_ofs, org);
-	pvs = SV_FatPVS (org);
-
-// send over all entities (excpet the client) that touch the pvs
-	ent = NEXT_EDICT(sv.edicts);
-	for (e=1 ; e<sv.num_edicts ; e++, ent = NEXT_EDICT(ent))
+	baseline_blocks = baseline_bytes = 0;
+	first = 1;
+	last = svs.maxclientslimit + 1;
+	if (!players)
 	{
-		// don't send if flagged for NODRAW and there are no lighting effects
-		if (ent->v.effects == EF_NODRAW)
+		if (nomap)
+			return;
+
+		first = last;
+		last = sv.num_edicts;
+		memset(baseline_masks, 0, sizeof(baseline_masks));
+		VectorAdd (clent->v.origin, clent->v.view_ofs, org);
+		pvs = SV_FatPVS (org);
+	}
+
+	ent = EDICT_NUM(first);
+	for (e = first; e < last; e++, ent = NEXT_EDICT(ent))
+	{
+		if (ent->free)
 			continue;
-
-// ignore if not touching a PV leaf
-		if (ent != clent)	// clent is ALLWAYS sent
+		if (ent != clent)
 		{
-// ignore ents without visible models
-			if (!ent->v.modelindex || !*PR_GetString(ent->v.model))
-				continue;
-
-			for (i=0 ; i < ent->num_leafs ; i++)
-			{
-				if (pvs[ent->leafnums[i] >> 3] & (1 << (ent->leafnums[i]&7) ))
-					break;
-			}
-			if (i == ent->num_leafs)
-				continue;		// not visible
-            // joe, from ProQuake: don't send updates if the client doesn't have the map
 			if (nomap)
 				continue;
+			if (players)
+			{
+				if (!svs.clients[e - 1].active || (!svs.clients[e - 1].spawned && !svs.clients[e - 1].fake) ||
+					strcmp(PR_GetString(ent->v.classname), "player"))
+					continue;
+			}
+			else
+			{
+				if (ent->v.effects == EF_NODRAW || !ent->v.modelindex || !*PR_GetString(ent->v.model))
+					continue;
+
+				for (i = 0; i < ent->num_leafs; i++)
+				{
+					if (pvs[ent->leafnums[i] >> 3] & (1 << (ent->leafnums[i] & 7)))
+						break;
+				}
+				// Missing leaf links and full leaf lists are inconclusive.
+				if (i == ent->num_leafs && ent->num_leafs > 0 && ent->num_leafs < MAX_ENT_LEAFS)
+					continue;
+			}
 		}
-		if (msg->maxsize - msg->cursize < 16)
-		{
-			Con_Printf ("SV_WriteEntitiesToClient: packet overflow->big_value\n");
-			return;
-		}
-// send an update
+
+		SZ_Clear (msg);
 		bits = 0;
+		renderamt = 0;
+		rendermode = 0;
+		VectorClear (rendercolor);
 
 		for (i=0 ; i<3 ; i++)
 		{
@@ -609,6 +702,29 @@ void SV_WriteEntitiesToClient (edict_t	*clent, sizebuf_t *msg, qboolean nomap)
 	}
 
 	// Tomaz - QC Alpha Scale Glow End
+		if (!players && !bits)
+		{
+			block = e / ENTITY_BASELINE_BLOCK_SIZE;
+			if (!baseline_masks[block])
+			{
+				bytes = baseline_blocks ? 3 : 5;
+				if (bytes <= snapshot->maxsize - snapshot->cursize - baseline_bytes)
+				{
+					baseline_bytes += bytes;
+					baseline_blocks++;
+					baseline_masks[block] = 1 << (e % ENTITY_BASELINE_BLOCK_SIZE);
+					continue;
+				}
+			}
+			else
+			{
+				baseline_masks[block] |= 1 << (e % ENTITY_BASELINE_BLOCK_SIZE);
+				continue;
+			}
+		}
+		if (snapshot->maxsize - snapshot->cursize - baseline_bytes < 2)
+			continue;
+
 		if (e >= 256)//We have more than 256 entities
 			bits |= U_LONGENTITY;
 
@@ -683,7 +799,23 @@ void SV_WriteEntitiesToClient (edict_t	*clent, sizebuf_t *msg, qboolean nomap)
 
 		if (bits & U_SCALE)
 			MSG_WriteByte(msg, ENTSCALE_ENCODE(ent->v.scale));
- 	}
+
+		if (msg->cursize <= snapshot->maxsize - snapshot->cursize - baseline_bytes)
+			SZ_Write (snapshot, msg->data, msg->cursize);
+	}
+
+	if (baseline_blocks)
+	{
+		MSG_WriteByte (snapshot, svc_entitybaselines);
+		MSG_WriteByte (snapshot, baseline_blocks);
+		for (block = first / ENTITY_BASELINE_BLOCK_SIZE; block * ENTITY_BASELINE_BLOCK_SIZE < e; block++)
+		{
+			if (!baseline_masks[block])
+				continue;
+			MSG_WriteByte (snapshot, block);
+			MSG_WriteShort (snapshot, (short)baseline_masks[block]);
+		}
+	}
 }
 
 /*
@@ -705,23 +837,111 @@ void SV_CleanupEnts (void)
 
 }
 
-/*
-==================
-SV_WriteClientdataToMessage
-
-==================
-*/
-void SV_WriteClientdataToMessage (edict_t *ent, sizebuf_t *msg)
+// Evaluate once on entering ADS. Only the server knows the live hitboxes
+// and which doors and moving brushes obstruct a shot.
+static qboolean SV_AimSnap(edict_t *player, vec3_t angles)
 {
-	int		bits;
-	int		i;
+	const char *target = ((int)player->v.perks & PERK_DEADSHOT) ? "ai_zombie_head" : "ai_zombie";
+	vec3_t eye, forward, right, up, delta, point;
+	edict_t *ent;
+	float distance;
+	int i;
+	float best = 10000 * 10000;
+	edict_t *nearest = NULL;
+
+	VectorAdd(player->v.origin, player->v.view_ofs, eye);
+	AngleVectors(player->v.v_angle, forward, right, up);
+	for (i = 1; i < sv.num_edicts; i++)
+	{
+		ent = EDICT_NUM(i);
+		if (ent->free || ent->v.health <= 0 || strcmp(PR_GetString(ent->v.classname), target))
+			continue;
+		VectorSubtract(ent->v.origin, player->v.origin, delta);
+		VectorNormalize(delta);
+		if (DotProduct(delta, forward) <= 0.98f)
+			continue;
+		VectorCopy(ent->v.origin, point);
+		point[2] -= 10;
+		VectorSubtract(point, eye, delta);
+		distance = DotProduct(delta, delta);
+		if (distance >= best || SV_Move(eye, vec3_origin, vec3_origin, point, MOVE_NOMONSTERS, player).fraction < 1)
+			continue;
+		nearest = ent;
+		best = distance;
+	}
+	if (!nearest)
+		return false;
+
+	VectorSubtract(nearest->v.origin, eye, delta);
+	delta[2] += nearest->v.maxs[2] - 10;
+	vectoangles(delta, angles);
+	angles[PITCH] = (angles[PITCH] > 180 ? 360 : 0) - angles[PITCH];
+	return angles[PITCH] >= -70 && angles[PITCH] <= 80;
+}
+
+static void SV_WriteViewStats(client_t *client, edict_t *view, qboolean force)
+{
+	eval_t *field;
+	int i, value;
+
+	for (i = STAT_EQUIPMENT; i <= STAT_VIEWMODEL2_SPIN; i++)
+	{
+		field = GETEDICTFIELDVALUE(view, eval_view_stats[i]);
+		value = field ? (int)field->_float : 0;
+		if (!force && value == client->old_view_stats[i])
+			continue;
+		MSG_WriteByte(&client->message, svc_updatestat);
+		MSG_WriteByte(&client->message, i);
+		MSG_WriteLong(&client->message, value);
+		client->old_view_stats[i] = value;
+	}
+}
+
+static qboolean SV_ViewDataPending(client_t *client, edict_t *ent, qboolean force)
+{
+	char *name;
+
+	name = PR_GetString(ent->v.Weapon_Name);
+	if (force || !client->viewdata_sequence ||
+		strncmp(client->viewdata_weapon_name, name, sizeof(client->viewdata_weapon_name) - 1) ||
+		!VectorCompare(client->viewdata_ads_offset, ent->v.ADS_Offset))
+	{
+		if (++client->viewdata_sequence == 0)
+			client->viewdata_sequence = 1;
+		client->viewdata_ack = 0;
+		Q_strncpyz(client->viewdata_weapon_name, name, sizeof(client->viewdata_weapon_name));
+		VectorCopy(ent->v.ADS_Offset, client->viewdata_ads_offset);
+	}
+
+	return client->viewdata_ack != client->viewdata_sequence;
+}
+
+void SV_WriteClientdataToMessage(client_t *client, edict_t *ent, sizebuf_t *msg, qboolean force)
+{
+	int bits, i, viewdata, weaponmodel, weapon2model;
+	vec3_t angles;
+	qboolean following, zoomed, snap;
+
+	following = ent != client->edict;
+	if (following)
+	{
+		MSG_WriteByte(msg, svc_spectator);
+		MSG_WriteByte(msg, NUM_FOR_EDICT(ent));
+		for (i = 0; i < 3; i++)
+			MSG_WritePreciseAngle(msg, ent->v.v_angle[i]);
+	}
+
+	zoomed = !following && (ent->v.zoom == 1 || ent->v.zoom == 2);
+	snap = zoomed && !client->was_zoomed && client->aimassist && !ent->v.fixangle && SV_AimSnap(ent, angles);
+	client->was_zoomed = zoomed;
+	SV_WriteViewStats(client, ent, force);
 
 //
 // send the current viewpos offset from the view entity
 //
 
 // a fixangle might get lost in a dropped packet.  Oh well.
-	if ( ent->v.fixangle )
+	if (!following && ent->v.fixangle)
 	{
 		MSG_WriteByte (msg, svc_setangle);
 		for (i=0 ; i < 3 ; i++)
@@ -758,37 +978,49 @@ void SV_WriteClientdataToMessage (edict_t *ent, sizebuf_t *msg)
 	if (ent->v.weaponskin)
 		bits |= SU_WEAPONSKIN;
 
-	// if (ent->v.weapon)
-	// 	bits |= SU_WEAPON;
-
-	//if (ent->v.perks)
-	//	bits |= SU_PERKS;
-
-	if (ent->v.primary_grenades)
-		bits |= SU_PRIGRENADES;
-
-	//Think this is out of range of a short
-	//if (ent->v.secondary_grenades)
-	//	bits |= SU_SECGRENADES;
+	if (ent->v.facingenemy)
+		bits |= SU_FACINGENEMY;
+	if ((int)ent->v.effects & EF_MUZZLEFLASH)
+		bits |= SU_FLASH;
+	if (snap)
+		bits |= SU_AIMSNAP;
 
 	if (ent->v.grenades)
 		bits |= SU_GRENADES;
 
-// send the data
+	viewdata = 0;
+	weaponmodel = SV_ModelIndex(PR_GetString(ent->v.weaponmodel));
+	weapon2model = SV_ModelIndex(PR_GetString(ent->v.weapon2model));
 
-	MSG_WriteByte(msg, svc_updatestat);
-	MSG_WriteByte(msg, STAT_EQUIPMENT);
-	MSG_WriteLong(msg, (int)PR_GetEdictFloat(ent, "equipment_state"));
+	if (SV_ViewDataPending(client, ent, force))
+		viewdata |= VIEWDATA_METADATA;
+	if (ent->v.powerup_icons)
+		viewdata |= VIEWDATA_POWERUPS;
+	if (ent->v.progress_bar)
+		viewdata |= VIEWDATA_PROGRESS;
+	if (weapon2model || ent->v.weapon2skin || ent->v.weapon2frame || ent->v.currentmag2 || ent->v.viewmodel2_effects)
+		viewdata |= VIEWDATA_SECONDARY;
+	if (ent->v.viewmodel_effects)
+		viewdata |= VIEWDATA_EFFECTS;
+	if (ent->v.gungame_weapon_idx || ent->v.gungame_score_threshold)
+		viewdata |= VIEWDATA_GUNGAME;
+	if (!(ent->v.maxspeed >= 0 && ent->v.maxspeed <= 255 && ent->v.maxspeed == (int)ent->v.maxspeed))
+		viewdata |= VIEWDATA_WIDE_SPEED;
+	if (weaponmodel > 255)
+		viewdata |= VIEWDATA_WIDE_MODEL;
+
+// send the data
 
 	MSG_WriteByte (msg, svc_clientdata);
 	MSG_WriteShort (msg, bits);
+	MSG_WriteByte (msg, viewdata);
 
 	if (bits & SU_VIEWHEIGHT)
 		MSG_WriteChar (msg, ent->v.view_ofs[2]);
 
 
 	if (bits & SU_PERKS)
-		MSG_WriteShort (msg, ent->v.perks);
+		MSG_WriteCompactStat (msg, ent->v.perks);
 
 	for (i=0 ; i<3 ; i++)
 	{
@@ -804,33 +1036,87 @@ void SV_WriteClientdataToMessage (edict_t *ent, sizebuf_t *msg)
 	if (bits & SU_WEAPONSKIN)
 		MSG_WriteByte (msg, ent->v.weaponskin);
 
-	MSG_WriteShort (msg, SV_ModelIndex(PR_GetString(ent->v.weaponmodel)));
+	if (viewdata & VIEWDATA_WIDE_MODEL)
+		MSG_WriteShort (msg, weaponmodel);
+	else
+		MSG_WriteByte (msg, weaponmodel);
 
 	if (bits & SU_GRENADES)
-		MSG_WriteLong (msg, ent->v.grenades);
+		MSG_WriteCompactStat (msg, ent->v.grenades);
 
-	MSG_WriteShort (msg, ent->v.primary_grenades);
-	MSG_WriteShort (msg, ent->v.secondary_grenades);
-	MSG_WriteShort (msg, ent->v.health);
-	MSG_WriteShort (msg, ent->v.currentammo);
-	MSG_WriteShort (msg, ent->v.currentmag);
+	MSG_WriteCompactStat (msg, ent->v.primary_grenades);
+	MSG_WriteCompactStat (msg, ent->v.secondary_grenades);
+	MSG_WriteCompactStat (msg, ent->v.health);
+	MSG_WriteCompactStat (msg, ent->v.currentammo);
+	MSG_WriteCompactStat (msg, ent->v.currentmag);
 	MSG_WriteByte (msg, ent->v.zoom);
 
 	MSG_WriteByte (msg, ent->v.weapon);
 	MSG_WriteByte (msg, pr_global_struct->rounds);
 	MSG_WriteByte (msg, pr_global_struct->rounds_change);
-	MSG_WriteShort (msg, ent->v.powerup_icons);
-	MSG_WriteByte (msg, ent->v.progress_bar);
-	MSG_WriteShort (msg, SV_ModelIndex(PR_GetString(ent->v.weapon2model)));
-	MSG_WriteByte (msg, ent->v.weapon2skin);
-	MSG_WriteByte (msg, ent->v.weapon2frame);
-	MSG_WriteShort (msg, ent->v.currentmag2);
-	MSG_WriteShort (msg, ent->v.viewmodel_effects);
-	MSG_WriteShort (msg, ent->v.viewmodel2_effects);
+	if (viewdata & VIEWDATA_POWERUPS)
+		MSG_WriteShort (msg, ent->v.powerup_icons);
+	if (viewdata & VIEWDATA_PROGRESS)
+		MSG_WriteByte (msg, ent->v.progress_bar);
+	if (viewdata & VIEWDATA_SECONDARY)
+	{
+		MSG_WriteShort (msg, weapon2model);
+		MSG_WriteByte (msg, ent->v.weapon2skin);
+		MSG_WriteByte (msg, ent->v.weapon2frame);
+		MSG_WriteCompactStat (msg, ent->v.currentmag2);
+		MSG_WriteShort (msg, ent->v.viewmodel2_effects);
+	}
+	if (viewdata & VIEWDATA_EFFECTS)
+		MSG_WriteShort (msg, ent->v.viewmodel_effects);
+	if (viewdata & VIEWDATA_GUNGAME)
+	{
+		MSG_WriteByte (msg, ent->v.gungame_weapon_idx);
+		// Send the remaining score, independent of spendable points.
+		MSG_WriteShort (msg, ent->v.gungame_score_threshold - PR_GetEdictFloat(ent, "score"));
+	}
 
-	MSG_WriteByte (msg, ent->v.gungame_weapon_idx);
-	// Send the remaining score, independent of spendable points.
-	MSG_WriteShort (msg, ent->v.gungame_score_threshold - PR_GetEdictFloat(ent, "score"));
+	if (viewdata & VIEWDATA_WIDE_SPEED)
+		MSG_WriteFloat(msg, ent->v.maxspeed);
+	else
+		MSG_WriteByte(msg, ent->v.maxspeed);
+
+	// Resend weapon metadata until the client acknowledges it.
+	if (viewdata & VIEWDATA_METADATA)
+	{
+		MSG_WriteShort(msg, (short)client->viewdata_sequence);
+		MSG_WriteString(msg, client->viewdata_weapon_name);
+		for (i = 0; i < 3; i++)
+			MSG_WriteFloat(msg, client->viewdata_ads_offset[i]);
+	}
+	if (bits & SU_FLASH)
+	{
+		for (i = 0; i < 3; i++)
+			MSG_WriteFloat(msg, ent->v.Flash_Offset[i]);
+		MSG_WriteFloat(msg, ent->v.Flash_Size);
+	}
+	if (bits & SU_AIMSNAP)
+	{
+		MSG_WritePreciseAngle(msg, angles[PITCH]);
+		MSG_WritePreciseAngle(msg, angles[YAW]);
+	}
+}
+
+static edict_t *SV_ViewEntity(client_t *client)
+{
+	eval_t *target;
+	edict_t *ent;
+	int slot;
+
+	target = GETEDICTFIELDVALUE(client->edict, eval_spectator_target);
+	if (!target || !target->edict || strcmp(PR_GetString(client->edict->v.classname), "spectator"))
+		return client->edict;
+
+	ent = PROG_TO_EDICT(target->edict);
+	slot = NUM_FOR_EDICT(ent) - 1;
+	if (slot < 0 || slot >= svs.maxclientslimit || !svs.clients[slot].active || svs.clients[slot].edict != ent || ent->free || ent->v.health <= 0 || strcmp(PR_GetString(ent->v.classname), "player"))
+		return client->edict;
+
+	return ent;
 }
 
 /*
@@ -842,6 +1128,8 @@ qboolean SV_SendClientDatagram (client_t *client)
 {
 	byte		buf[MAX_DATAGRAM];
 	sizebuf_t	msg;
+	edict_t		*view;
+	int		event_bytes;
 
 	msg.data = buf;
 	msg.maxsize = sizeof(buf);
@@ -851,13 +1139,16 @@ qboolean SV_SendClientDatagram (client_t *client)
 	MSG_WriteFloat (&msg, sv.time);
 
 // add the client specific data to the datagram
-	SV_WriteClientdataToMessage (client->edict, &msg);//This should be good now
-
-	SV_WriteEntitiesToClient (client->edict, &msg, client->nomap);
-
-// copy the server datagram if there is space
-	if (msg.cursize + sv.datagram.cursize < msg.maxsize)
-		SZ_Write (&msg, sv.datagram.data, sv.datagram.cursize);
+	view = SV_ViewEntity(client);
+	SV_WriteClientdataToMessage(client, view, &msg, false);
+	SV_WriteEntitiesToClient(view, &msg, client->nomap, true);
+	// Leave room for this frame's events.
+	event_bytes = sv.datagram.cursize <= msg.maxsize - msg.cursize ? sv.datagram.cursize : 0;
+	msg.maxsize -= event_bytes;
+	SV_WriteEntitiesToClient(view, &msg, client->nomap, false);
+	msg.maxsize += event_bytes;
+	if (event_bytes)
+		SZ_Write (&msg, sv.datagram.data, event_bytes);
 
 // send the datagram
 	if (NET_SendUnreliableMessage (client->netconnection, &msg) == -1)
@@ -869,18 +1160,62 @@ qboolean SV_SendClientDatagram (client_t *client)
 	return true;
 }
 
-void SV_WriteEquipmentStats(client_t *client, qboolean force)
+static void SV_SetScoreName(int slot, char *name)
 {
-	for (int i = 0; i < MAX_PLAYER_EQUIPMENT; i++) {
-		eval_t *field = GETEDICTFIELDVALUE(client->edict, eval_equipment_hud[i]);
-		int value = field ? (int)field->_float : 0;
-		if (!force && value == client->old_equipment_hud[i])
+	int i;
+	client_t *client;
+
+	for (i = 0, client = svs.clients; i < svs.maxclients; i++, client++)
+	{
+		if (!client->active || client->fake)
 			continue;
-		MSG_WriteByte(&client->message, svc_updatestat);
-		MSG_WriteByte(&client->message, STAT_EQUIPMENT_FIRST + i);
-		MSG_WriteLong(&client->message, value);
-		client->old_equipment_hud[i] = value;
+		MSG_WriteByte(&client->message, svc_updatename);
+		MSG_WriteByte(&client->message, slot);
+		MSG_WriteString(&client->message, name);
 	}
+}
+
+edict_t *SV_AddBot(char *name)
+{
+	int i, slot;
+	client_t *client;
+	edict_t *ent;
+
+	for (i = 0; i < svs.maxclientslimit; i++)
+	{
+		slot = (i + svs.maxclients) % svs.maxclientslimit;
+		client = &svs.clients[slot];
+		if (client->active)
+			continue;
+		ent = EDICT_NUM(slot + 1);
+		if (!ent->free && ent->v.classname)
+			continue;
+		memset(client, 0, sizeof(*client));
+		memset(&ent->v, 0, progs->entityfields * sizeof(float));
+		client->edict = ent;
+		client->active = client->spawned = client->fake = true;
+		client->message.data = client->msgbuf;
+		client->message.maxsize = sizeof(client->msgbuf);
+		client->message.allowoverflow = true;
+		Q_strncpyz(client->name, name, sizeof(client->name));
+		client->old_kills = -1;
+		ent->free = false;
+		ent->v.colormap = slot + 1;
+		ent->v.netname = PR_SetString(client->name);
+		SV_SetScoreName(slot, client->name);
+		return ent;
+	}
+	return sv.edicts;
+}
+
+void SV_RemoveBot(edict_t *ent)
+{
+	int slot = NUM_FOR_EDICT(ent) - 1;
+	if (slot < 0 || slot >= svs.maxclientslimit || !svs.clients[slot].fake)
+		return;
+	SV_SetScoreName(slot, "");
+	memset(&svs.clients[slot], 0, sizeof(client_t));
+	ED_Free(ent);
 }
 
 /*
@@ -893,41 +1228,42 @@ void SV_UpdateToReliableMessages (void)
 	int			i, j;
 	client_t *client;
 
-// check for changes to be sent over the reliable streams
-	for (i=0, host_client = svs.clients ; i<svs.maxclients ; i++, host_client++)
-	{
-		if (host_client->old_points != host_client->edict->v.points)
-		{
-			for (j=0, client = svs.clients ; j<svs.maxclients ; j++, client++)
-			{
-				if (!client->active)
-					continue;
-				MSG_WriteByte (&client->message, svc_updatepoints);
-				MSG_WriteByte (&client->message, i);
-				MSG_WriteLong (&client->message, host_client->edict->v.points);
-			}
-
-			host_client->old_points = host_client->edict->v.points;
-		}
-	}
-
-	for (i = 0, host_client = svs.clients; i < svs.maxclients; i++, host_client++)
+	for (i = 0, host_client = svs.clients; i < svs.maxclientslimit; i++, host_client++)
 	{
 		int headshots, downs, revives, ping;
+		int state;
 		float total = 0;
 		if (!host_client->active)
 			continue;
+		state = PR_GetEdictFloat(host_client->edict, "downed") ? PLAYERSTATE_DOWNED : 0;
+		if (state && PR_GetEdictFloat(host_client->edict, "beingrevived"))
+			state |= PLAYERSTATE_REVIVING;
+		if (!strcmp(PR_GetString(host_client->edict->v.classname), "spectator"))
+			state = PLAYERSTATE_SPECTATOR;
+		if (host_client->old_playerstate != state)
+		{
+			for (j = 0; j < svs.maxclients; j++)
+			{
+				client = &svs.clients[j];
+				if (!client->active || client->fake)
+					continue;
+				MSG_WriteByte(&client->message, svc_playerstate);
+				MSG_WriteByte(&client->message, i);
+				MSG_WriteByte(&client->message, state);
+			}
+			host_client->old_playerstate = state;
+		}
 		headshots = (int)PR_GetEdictFloat(host_client->edict, "headshots");
 		downs = (int)PR_GetEdictFloat(host_client->edict, "downs");
 		revives = (int)PR_GetEdictFloat(host_client->edict, "revives");
 		for (j = 0; j < NUM_PING_TIMES; j++)
 			total += host_client->ping_times[j];
 		ping = (int)(total * 1000.0f / NUM_PING_TIMES);
-		if (headshots == host_client->old_headshots && downs == host_client->old_downs &&
-			revives == host_client->old_revives && sv.time < host_client->next_scorestats_update)
+		if (headshots == host_client->old_headshots && downs == host_client->old_downs && revives == host_client->old_revives && sv.time < host_client->next_scorestats_update)
 			continue;
 		for (j = 0, client = svs.clients; j < svs.maxclients; j++, client++) {
-			if (!client->active) continue;
+			if (!client->active || client->fake)
+				continue;
 			MSG_WriteByte(&client->message, svc_updatescorestats);
 			MSG_WriteByte(&client->message, i);
 			MSG_WriteShort(&client->message, headshots);
@@ -942,13 +1278,15 @@ void SV_UpdateToReliableMessages (void)
 		host_client->next_scorestats_update = sv.time + 1.0;
 	}
 
-	for (i=0, host_client = svs.clients ; i<svs.maxclients ; i++, host_client++)
+	for (i=0, host_client = svs.clients ; i<svs.maxclientslimit ; i++, host_client++)
 	{
+		if (!host_client->active)
+			continue;
 		if (host_client->old_kills != host_client->edict->v.kills)
 		{
 			for (j=0, client = svs.clients ; j<svs.maxclients ; j++, client++)
 			{
-				if (!client->active)
+				if (!client->active || client->fake)
 					continue;
 				MSG_WriteByte (&client->message, svc_updatekills);
 				MSG_WriteByte (&client->message, i);
@@ -961,14 +1299,13 @@ void SV_UpdateToReliableMessages (void)
 
 	for (j=0, client = svs.clients ; j<svs.maxclients ; j++, client++)
 	{
-		if (!client->active)
+		if (!client->active || client->fake)
 			continue;
 		SZ_Write (&client->message, sv.reliable_datagram.data, sv.reliable_datagram.cursize);
 	}
 
 	SZ_Clear (&sv.reliable_datagram);
 }
-
 
 /*
 =======================
@@ -994,6 +1331,41 @@ void SV_SendNop (client_t *client)
 	client->last_message = realtime;
 }
 
+static unsigned int SV_ClientPointChanges (const client_t *client)
+{
+	unsigned int changes = 0;
+	client_t *player;
+	int i;
+
+	for (i = 0; i < svs.maxclientslimit; i++)
+	{
+		player = &svs.clients[i];
+		if (player->active && client->sent_points[i] != (int)player->edict->v.points)
+			changes |= 1u << i;
+	}
+	return changes;
+}
+
+static void SV_WriteClientPoints (client_t *client, unsigned int changes)
+{
+	sizebuf_t *msg = &client->message;
+	int i, points;
+
+	for (i = 0; changes && i < svs.maxclientslimit; i++, changes >>= 1)
+	{
+		if (!(changes & 1))
+			continue;
+		if (msg->maxsize - msg->cursize < 6)
+			return;
+
+		points = svs.clients[i].edict->v.points;
+		MSG_WriteByte (msg, svc_updatepoints);
+		MSG_WriteByte (msg, i);
+		MSG_WriteLong (msg, points);
+		client->sent_points[i] = points;
+	}
+}
+
 /*
 =======================
 SV_SendClientMessages
@@ -1002,19 +1374,18 @@ SV_SendClientMessages
 void SV_SendClientMessages (void)
 {
 	int			i;
+	unsigned int point_changes;
 
-// update points, names, etc
 	SV_UpdateToReliableMessages ();
 
 // build individual updates
 	for (i=0, host_client = svs.clients ; i<svs.maxclients ; i++, host_client++)
 	{
-		if (!host_client->active)
+		if (!host_client->active || host_client->fake)
 			continue;
 
 		if (host_client->spawned)
 		{
-			SV_WriteEquipmentStats(host_client, false);
 			if (!SV_SendClientDatagram (host_client))
 				continue;
 		}
@@ -1043,7 +1414,8 @@ void SV_SendClientMessages (void)
 			continue;
 		}
 
-		if (host_client->message.cursize || host_client->dropasap)
+		point_changes = host_client->spawned ? SV_ClientPointChanges (host_client) : 0;
+		if (host_client->message.cursize || host_client->useprint_pending || host_client->dropasap || point_changes)
 		{
 			if (!NET_CanSendMessage (host_client->netconnection))
 			{
@@ -1055,6 +1427,8 @@ void SV_SendClientMessages (void)
 				SV_DropClient (false);	// went to another level
 			else
 			{
+				PR_FlushUseprint (host_client);
+				SV_WriteClientPoints (host_client, point_changes);
 				if (NET_SendMessage (host_client->netconnection
 				, &host_client->message) == -1)
 					SV_DropClient (true);	// if the message couldn't send, kick off
@@ -1069,7 +1443,6 @@ void SV_SendClientMessages (void)
 // clear muzzle flashes
 	SV_CleanupEnts ();
 }
-
 
 /*
 ==============================================================================
@@ -1167,7 +1540,6 @@ void SV_CreateBaseline (void)
 	}
 }
 
-
 /*
 ================
 SV_SendReconnect
@@ -1191,7 +1563,6 @@ void SV_SendReconnect (void)
 	if (cls.state != ca_dedicated)
         Cmd_ExecuteString ("reconnect\n", src_command);
 }
-
 
 /*
 ================
@@ -1219,7 +1590,6 @@ void SV_SaveSpawnparms (void)
 			host_client->spawn_parms[j] = (&pr_global_struct->parm1)[j];
 	}
 }
-
 
 /*
 ================
@@ -1297,10 +1667,12 @@ void SV_SpawnServer (char *server)
 	sv.signon.data = sv.signon_buf;
 
 // leave slots at start for clients only
-	sv.num_edicts = svs.maxclients+1;
-	for (i=0 ; i<svs.maxclients ; i++)
+	sv.num_edicts = svs.maxclientslimit + 1;
+	for (i=0 ; i<svs.maxclientslimit ; i++)
 	{
 		ent = EDICT_NUM(i+1);
+		if (svs.clients[i].fake)
+			memset(&svs.clients[i], 0, sizeof(client_t));
 		svs.clients[i].edict = ent;
 	}
 
@@ -1418,9 +1790,13 @@ void SV_RestartServer (void)
 	svs.changelevel_issued = false;
 	sv.max_edicts = MAX_EDICTS;
 	sv.edicts = edicts;
-	sv.num_edicts = svs.maxclients + 1;
-	for (i = 0; i < svs.maxclients; i++)
+	sv.num_edicts = svs.maxclientslimit + 1;
+	for (i = 0; i < svs.maxclientslimit; i++)
+	{
+		if (svs.clients[i].fake)
+			memset(&svs.clients[i], 0, sizeof(client_t));
 		svs.clients[i].edict = EDICT_NUM(i + 1);
+	}
 
 	sv.datagram.maxsize = sizeof(sv.datagram_buf);
 	sv.datagram.data = sv.datagram_buf;

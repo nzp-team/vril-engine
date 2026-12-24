@@ -95,7 +95,27 @@ function write_test_setup()
     mcopy -o -i "${xenon_work}/game.img" "${xenon_work}/setup.ini" ::/nzportable/setup.ini
 }
 
+function enable_ethernet()
+{
+    local config="${xenon_work}/home/.local/share/Xenon/config.toml"
+    awk -v interface="$1" '
+        /^\[/ { network = $0 == "[Network]" }
+        network && /^Enabled =/ {
+            print "Enabled = true"
+            print "Backend = \"tap\""
+            print "BackendConfig = \"" interface "\""
+            next
+        }
+        { print }
+    ' "${config}" > "${config}.tmp"
+    mv "${config}.tmp" "${config}"
+}
+
 function run_nzportable()
 {
-    echo "bash ${testing_dir_path}/setup/utils/run-xenon.sh ${TIMEOUT} ${xenon_work} ${EMULATOR_BIN} $(test_game_path)/nzp/condebug.log ${xenon_test}"
+    local suite="${xenon_test:-}"
+    if [[ "${4:-}" == lan ]]; then
+        suite=lan-connect
+    fi
+    echo "bash ${testing_dir_path}/setup/utils/run-xenon.sh ${TIMEOUT} ${xenon_work} ${EMULATOR_BIN} $(test_game_path)/nzp/condebug.log ${suite}"
 }

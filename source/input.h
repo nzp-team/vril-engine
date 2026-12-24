@@ -103,3 +103,8 @@ void IN_PlatformSetLightbar(byte red, byte green, byte blue);
 #ifdef PLATFORM_KEYBOARD_SYSTEM
 void IN_OpenOSKeyboard (void);
 #endif
+
+#if defined(PLATFORM_SDL) && !defined(__EMSCRIPTEN__)
+void IN_BeginNameTextInput (void);
+void IN_EndNameTextInput (void);
+#endif

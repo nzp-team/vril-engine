@@ -21,6 +21,11 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "menu_defs.h"
 
 void Menu_Main_Draw(void);
+#ifdef MENU_COOPERATIVE
+void Menu_Cooperative_Draw (void);
+void Menu_CoopNetwork_Draw (void);
+void Menu_CoopJoin_Draw (void);
+#endif
 void Menu_Pause_Draw(void);
 void Menu_Main_Draw(void);
 void Menu_StockMaps_Draw(void);
@@ -226,6 +231,24 @@ void Menu_Draw (void)
 		Menu_Main_Draw ();
 		break;
 
+#ifdef MENU_COOPERATIVE
+	case m_cooperative:
+		Menu_Cooperative_Draw ();
+		break;
+
+	case m_adhoc:
+		Menu_CoopNetwork_Draw ();
+		break;
+
+	case m_coop_join:
+		Menu_CoopJoin_Draw ();
+		break;
+
+	case m_coop_wait:
+		Menu_CoopWait_Draw ();
+		break;
+#endif
+
 	case m_stockmaps:
 		Menu_StockMaps_Draw ();
 		break;
@@ -306,7 +329,22 @@ Menu_ToggleMenu_f
 */
 void Menu_ToggleMenu_f (void)
 {
-	if (key_dest == key_menu || key_dest == key_menu_pause) {
+	if (LoadingScreen_IsActive () && !menu_is_solo && key_dest == key_game)
+		return;
+
+	if (key_dest == key_menu_pause)
+	{
+		Menu_KeyInput (K_ESCAPE);
+		return;
+	}
+
+	if (key_dest == key_menu) {
+		if ((m_state == m_stockmaps || m_state == m_custommaps) && Menu_LobbyReturnFromMaps ())
+			return;
+#ifdef MENU_COOPERATIVE
+		if (Menu_CoopBack ())
+			return;
+#endif
 		if (m_state != m_main && m_state != m_pause) {
 			Menu_Main_Set ();
 			return;
@@ -317,7 +355,7 @@ void Menu_ToggleMenu_f (void)
 	}
 	if (key_dest == key_console) {
 		Con_ToggleConsole_f ();
-	} else if (sv.active && (svs.maxclients > 1 || key_dest == key_game)) {
+	} else if (cls.state == ca_connected && !cls.demoplayback) {
 		Menu_Pause_Set();
 	} else {
 		Menu_Main_Set ();

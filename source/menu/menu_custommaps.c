@@ -340,6 +340,12 @@ void Menu_CustomMaps_Set (void)
 	m_state = m_custommaps;
 }
 
+static void Menu_CustomMaps_Back (void)
+{
+	if (!Menu_LobbyReturnFromMaps ())
+		Menu_StockMaps_Set ();
+}
+
 void Menu_CustomMaps_Draw (void)
 {
 	int     i;
@@ -392,5 +398,5 @@ void Menu_CustomMaps_Draw (void)
 		Menu_DrawGreyButton(10, "PREVIOUS PAGE");
 	}
 
-    Menu_DrawButton(-1, custommap_items, "BACK", "Return to Stock Map selection.", Menu_StockMaps_Set);
+    Menu_DrawButton(-1, custommap_items, "BACK", "Go back.", Menu_CustomMaps_Back);
 }
