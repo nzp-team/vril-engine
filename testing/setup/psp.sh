@@ -45,7 +45,11 @@ function begin_setup()
     working_dir="${3}"
 
     mkdir -p "${working_dir}"
-    if [[ ! -x "${EMULATOR_BIN}" ]]; then
+    if [[ "${TEST}" == lan-connect ]]; then
+        if [[ ! -x "${PPSSPP_LAN_BIN:-}" ]]; then
+            print_error "Set PPSSPP_LAN_BIN to a PPSSPP build with infrastructure networking." 1
+        fi
+    elif [[ ! -x "${EMULATOR_BIN}" ]]; then
         print_error "Toolbox PPSSPPHeadless is unavailable at [${EMULATOR_BIN}]!" "1"
     fi
 
@@ -68,9 +72,25 @@ function run_nzportable()
     local mode="$1"
     local comp="$2"
     local system="$3"
+    local profile model=1
 
     if [[ "${system}" == "" ]]; then
         system="slim"
+    fi
+
+    if [[ "${4:-}" == lan ]]; then
+        # The Toolbox headless build predates infrastructure sockets.
+        if [[ ! -x "${PPSSPP_LAN_BIN:-}" ]]; then
+            printf 'Set PPSSPP_LAN_BIN to a PPSSPP build with infrastructure networking.\n' >&2
+            return 1
+        fi
+        if [[ "${system}" == fat ]]; then
+            model=0
+        fi
+        profile="${working_dir}/ppsspp-lan.ini"
+        printf '[SystemParam]\nPSPModel = %s\n[Network]\nEnableWlan = True\n' "${model}" > "${profile}"
+        echo "env SDL_AUDIODRIVER=dummy LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a ${PPSSPP_LAN_BIN} --windowed --graphics=gles --appendconfig=${profile} -r ${working_dir}/nzportable/ ${working_dir}/nzportable/EBOOT.PBP"
+        return
     fi
 
     if [[ "${mode}" == "1" ]]; then

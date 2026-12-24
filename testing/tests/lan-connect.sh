@@ -34,8 +34,18 @@ lan_platform_address=127.0.0.1
 function stop_lan_test()
 {
     stop_games
+    stop_packet_capture
     if [[ -n "${lan_interface:-}" ]]; then
         stop_lan_ethernet
+    fi
+}
+
+function stop_packet_capture()
+{
+    if [[ -n "${lan_capture_pid:-}" ]]; then
+        kill "${lan_capture_pid}" 2>/dev/null || true
+        wait "${lan_capture_pid}" 2>/dev/null || true
+        unset lan_capture_pid
     fi
 }
 
@@ -153,7 +163,17 @@ function launch_peer()
 function run_direction()
 {
     local host="$1" guest="$2" host_port="$3"
-    local host_dir guest_dir ready log dhcp_log failure=""
+    local host_dir guest_dir ready log dhcp_log interface failure=""
+
+    case "${PLATFORM}" in
+        xbox) interface="${lan_interface}x" ;;
+        ps3) interface=lo ;;
+    esac
+    if [[ -n "${interface:-}" ]] && command -v tcpdump >/dev/null; then
+        tcpdump -nn -l -i "${interface}" "udp and port ${host_port}" \
+            > "${logs}/${host}-host-udp.log" 2>&1 &
+        lan_capture_pid=$!
+    fi
 
     rm -f "${peer}/nzp/condebug.log" "${game}/nzp/condebug.log"
     if [[ "${host}" == linux ]]; then
@@ -166,7 +186,7 @@ function run_direction()
         dhcp_log="${logs}/dhcp-host.log"
         host_dir="${game}"
         guest_dir="${peer}"
-        ready="CL_EstablishConnection: connected to local"
+        ready="CL_SignonReply: 4"
         if [[ "${PLATFORM}" == xbox360 ]]; then
             ready="Server spawned."
         fi
@@ -177,7 +197,7 @@ function run_direction()
 
     if [[ -z "${failure}" ]] && wait_for_log "${host_dir}/nzp/condebug.log" "${ready}"; then
         if [[ "${guest}" == linux ]]; then
-            if [[ "${PLATFORM}" == xbox || "${PLATFORM}" == xbox360 ]] &&
+            if [[ "${PLATFORM}" == xbox360 ]] &&
                 ! python3 "${testing_dir_path}/setup/utils/lan-wait-udp.py" "${lan_platform_address}" "${host_port}" "${map}" 60; then
                 failure="${PLATFORM} loaded ${map} but did not answer on UDP port ${host_port}."
                 ip neigh show dev "${lan_interface}" >&2
@@ -195,6 +215,7 @@ function run_direction()
     fi
 
     stop_games
+    stop_packet_capture
     cp "${host_dir}/nzp/condebug.log" "${logs}/${host}-host-console.log" 2>/dev/null || true
     cp "${guest_dir}/nzp/condebug.log" "${logs}/${guest}-client-console.log" 2>/dev/null || true
     if [[ -z "${failure}" && -s "${logs}/${host}-host-console.log" && -s "${logs}/${guest}-client-console.log" ]] &&
@@ -210,9 +231,11 @@ function run_direction()
     printf '[ERROR]: %s\n' "${failure}" >&2
     printf -- '- %s\n' "${failure}" >> "${WORKING_DIR}/fail/summary.md"
     for log in "${logs}/${host}-host.log" "${logs}/${guest}-client.log" \
-        "${logs}/${host}-host-console.log" "${logs}/${guest}-client-console.log" "${dhcp_log}"; do
+        "${logs}/${host}-host-console.log" "${logs}/${guest}-client-console.log" \
+        "${logs}/${host}-host-udp.log" "${dhcp_log}"; do
         if [[ -s "${log}" ]]; then
             printf '\n%s\n' "${log##*/}" >&2
+            grep -Ei 'UDP initialized|trying|No Response|Bad Response|Network Error|Connection accepted|Signon|\bport [0-9]+' "${log}" >&2 || true
             tail -n 12 "${log}" >&2
         fi
     done

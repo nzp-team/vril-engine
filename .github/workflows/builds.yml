@@ -437,9 +437,26 @@ jobs:
           apt-get update
           packages=(iproute2 dnsmasq-base)
           if [ "$VRIL_PLATFORM" = xbox ]; then
-            packages+=(ethtool)
+            packages+=(ethtool tcpdump)
           fi
           apt-get install -y --no-install-recommends "${packages[@]}"
+      - name: Install PPSSPP for LAN testing
+        if: matrix.test == 'lan-connect' && env.VRIL_PLATFORM == 'psp'
+        run: |
+          mkdir -p /tmp/ppsspp-lan
+          cd /tmp/ppsspp-lan
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/hrydgard/ppsspp/releases/download/v2.0.2/PPSSPP-v2.0.2-anylinux-x86_64.AppImage \
+            --output PPSSPP.AppImage
+          echo '39c8fbfa9f36794d92f674213e02c5c5ba3a3accab1cb72c6c7c1eb4f2887298  PPSSPP.AppImage' | sha256sum -c
+          chmod +x PPSSPP.AppImage
+          ./PPSSPP.AppImage --appimage-extract >/dev/null
+          echo 'PPSSPP_LAN_BIN=/tmp/ppsspp-lan/squashfs-root/AppRun' >> "$GITHUB_ENV"
+      - name: Install RPCS3 packet capture tools
+        if: matrix.test == 'lan-connect' && env.VRIL_PLATFORM == 'ps3'
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends tcpdump
       - name: Prepare BIOS
         if: env.VRIL_PLATFORM == 'ps2'
         env:
