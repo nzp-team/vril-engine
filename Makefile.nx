@@ -31,7 +31,7 @@ CFLAGS	:=	-g -Wall -Wdouble-promotion -std=gnu99 -O3 \
 			-fomit-frame-pointer -ffunction-sections \
 			$(ARCH) $(DEFINES) `$(PREFIX)pkg-config --cflags SDL2_mixer`
 
-CFLAGS	+=	$(INCLUDE) -DARM11 -D__SWITCH__ -DGLQUAKE -DPLATFORM_DIRECTORY="nx" -DPLATFORM_RENDERER="gl" \
+CFLAGS	+=	$(INCLUDE) -DARM11 -D__SWITCH__ -DMENU_COOPERATIVE -DNET_SOCKADDR_HAS_LEN -DGLQUAKE -DPLATFORM_DIRECTORY="nx" -DPLATFORM_RENDERER="gl" \
 			-DMAX_AI_COUNT=24 -DPLATFORM_CONFIRM_FLIPPED -DPLATFORM_KEYBOARD_SYSTEM \
 			-DPLATFORM_USES_GENERIC_GLYPHS -DPLATFORM_DISALLOW_GLYPH_OVERRIDE \
 			-DPLATFORM_SUPPORTS_GYRO -DPLATFORM_SUPPORTS_RUMBLE
@@ -105,6 +105,8 @@ COMMON_OBJS =	system.o \
 				menu/menu_custommaps.c \
 				menu/menu_helper.c \
 				menu/menu_main.c \
+				coop_room.c \
+				net_connect.c \
 				menu/menu_stockmaps.c \
 				menu/menu_lobby.c \
 				menu/menu_gamesettings.c \
@@ -120,7 +122,9 @@ COMMON_OBJS =	system.o \
 				menu/menu_bios.c \
 				menu/menu_credits.c \
 				platform/nx/net_dgrm.c \
+				net_datagram.c \
 				platform/nx/net_udpnx.c \
+				net_udp_bsd.c \
 				net_loop.c \
 				platform/nx/net_bsd.c \
 				platform/nx/net_main.c \

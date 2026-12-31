@@ -54,6 +54,8 @@ Menu_Configuration_Draw
 */
 void Menu_Configuration_Draw (void)
 {
+	int row = 5;
+	int button = 4;
 	// Background
 	Menu_DrawCustomBackground (true);
 
@@ -65,11 +67,12 @@ void Menu_Configuration_Draw (void)
 	Menu_DrawButton(3, 2, "CONTROLS", "Control Options and Bindings.", Menu_Controls_Set);
     Menu_DrawButton(4, 3, "ACCESSIBILITY", "Content, Interface, and Readability options.", Menu_Accessibility_Set);
 
-    Menu_DrawButton(5, 4, "STORAGE", "Asset cache options.", Menu_Storage_Set);
+#ifndef DISABLE_ASSET_CACHE
+	Menu_DrawButton(row++, button++, "STORAGE", "Asset cache options.", Menu_Storage_Set);
+#endif
+	Menu_DrawDivider(row);
 
-	Menu_DrawDivider(6);
+	Menu_DrawButton(row, button++, "OPEN CONSOLE", "Access the Developer Console.", Con_ToggleConsole_f);
 
-    Menu_DrawButton(6, 5, "OPEN CONSOLE", "Access the Developer Console.", Con_ToggleConsole_f);
-
-	Menu_DrawButton(-1, 6, "BACK", "Return to Main Menu.", Menu_Configuration_Back);
+	Menu_DrawButton(-1, button, "BACK", "Return to Main Menu.", Menu_Configuration_Back);
 }

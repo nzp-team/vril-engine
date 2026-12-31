@@ -17,6 +17,7 @@
  */
 
 #include "../../nzportable_def.h"
+#include "../../net_listener.h"
 #include "net_udp.h"
 #include <nxdk/net.h>
 #include <lwip/sockets.h>
@@ -49,20 +50,34 @@ UDP_OpenSocket(int port)
     int handle  = lwip_socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     struct qsockaddr address;
 
-    if (handle < 0)
+    if (handle < 0) {
+        Con_Printf("UDP socket port %d: %d\n", port, errno);
         return -1;
+    }
 
     Address(&address, INADDR_ANY, port);
-    if (lwip_ioctl(handle, FIONBIO, &enabled) < 0 ||
-      lwip_bind(handle, (struct sockaddr *) &address, sizeof(address)) < 0)
-    {
-        lwip_close(handle);
+    int result = lwip_ioctl(handle, FIONBIO, &enabled);
+    if (result < 0)
+        Con_Printf("UDP nonblocking port %d: %d\n", port, errno);
+    else {
+        result = lwip_bind(handle, (struct sockaddr *) &address, sizeof(address));
+        if (result < 0)
+            Con_Printf("UDP bind port %d: %d\n", port, errno);
+    }
+    if (result < 0) {
+        UDP_CloseSocket(handle);
         return -1;
     }
     return handle;
 }
 
-int UDP_CloseSocket(int handle){ return lwip_close(handle); }
+int UDP_CloseSocket(int handle)
+{
+    int result = lwip_close(handle);
+    if (result < 0)
+        Con_Printf("UDP close %d: %d\n", handle, errno);
+    return result;
+}
 
 int UDP_Connect(int handle, struct qsockaddr * addr){ (void) handle; (void) addr; return 0; }
 
@@ -95,17 +110,14 @@ UDP_Init(void)
     return control_socket;
 }
 
-void
-UDP_Listen(qboolean state)
+qboolean UDP_AdoptListener(int socket)
 {
-    if (state && accept_socket < 0) {
-        accept_socket = UDP_OpenSocket(net_hostport);
-        if (accept_socket < 0)
-            Sys_Error("UDP: could not open port %d", net_hostport);
-    } else if (!state && accept_socket >= 0) {
-        UDP_CloseSocket(accept_socket);
-        accept_socket = -1;
-    }
+    return NET_AdoptListener (&accept_socket, socket);
+}
+
+void UDP_Listen (qboolean state)
+{
+    NET_SetListener (&accept_socket, state, UDP_OpenSocket, UDP_CloseSocket, "UDP");
 }
 
 void

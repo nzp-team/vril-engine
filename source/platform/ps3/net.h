@@ -107,6 +107,7 @@ typedef struct {
     int (*AddrCompare)(struct qsockaddr * addr1, struct qsockaddr * addr2);
     int (*GetSocketPort)(struct qsockaddr * addr);
     int (*SetSocketPort)(struct qsockaddr * addr, int port);
+    qboolean (*AdoptListener)(int socket);
 } net_landriver_t;
 
 #define MAX_NET_DRIVERS 8
@@ -192,8 +193,6 @@ NET_CheckNewConnections(void);
 
 struct qsocket_s *
 NET_Connect(char * host);
-qsocket_t *
-NET_ConnectAddress(char * address);
 
 qboolean
 NET_CanSendMessage(qsocket_t * sock);

@@ -37,7 +37,9 @@ void Menu_CustomMaps_Draw(void);
 void Menu_Lobby_Draw(void);
 void Menu_GameSettings_Draw (void);
 void Menu_Configuration_Draw (void);
+#ifndef DISABLE_ASSET_CACHE
 void Menu_Storage_Draw(void);
+#endif
 void Menu_Video_Draw (void);
 void Menu_Audio_Draw (void);
 void Menu_Controls_Draw (void);
@@ -186,6 +188,14 @@ void Menu_Draw (void)
 	if (m_state == m_none || (key_dest != key_menu && key_dest != key_menu_pause)) {
 		return;
 	}
+
+	if (key_dest == key_menu && !Menu_PreparePics ())
+	{
+		scr_copyeverything = 1;
+		scr_fullupdate = 0;
+		Draw_FillByColor (0, 0, vid.width, vid.height, 0, 0, 0, 255);
+		return;
+	}
 	
 	if (!m_recursiveDraw)
 	{
@@ -297,9 +307,11 @@ void Menu_Draw (void)
 		Menu_Bindings_Draw ();
 		break;
 
+#ifndef DISABLE_ASSET_CACHE
 	case m_storage:
 		Menu_Storage_Draw();
 		break;
+#endif
 
 	case m_accessibility:
 		Menu_Accessibility_Draw ();

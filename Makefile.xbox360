@@ -16,7 +16,7 @@ GIT_HASH ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
 GIT_BRANCH ?= $(shell git rev-parse --abbrev-ref HEAD 2>/dev/null || echo unknown)
 
 CPPFLAGS := -Isource -I$(BUILD) -I$(DEVKITXENON)/usr/include -I$(MINIMP3_DIR) \
-    -DXENON -DGLQUAKE -DPLATFORM_XBOX360 -DPLATFORM_DIRECTORY=xbox360 -DPLATFORM_RENDERER=xenos \
+    -DXENON -DGLQUAKE -DPLATFORM_XBOX360 -DMENU_COOPERATIVE -DPLATFORM_DIRECTORY=xbox360 -DPLATFORM_RENDERER=xenos \
     -DMAX_AI_COUNT=24 -DPLATFORM_SUPPORTS_RUMBLE \
     -DPLATFORM_USES_GENERIC_GLYPHS -DPLATFORM_DISALLOW_GLYPH_OVERRIDE \
     -DPLATFORM_HAS_CASE_INSENSITIVE_FILESYSTEM -DPLATFORM_USES_FRAME_DEADLINES -DPLATFORM_SUPPORTS_OVERSCAN
@@ -32,7 +32,7 @@ CFLAGS += -Werror
 endif
 
 ENGINE := $(wildcard source/*.c source/menu/*.c source/qcvm/*.c source/render/*.c source/tests/*.c)
-SOURCES := $(filter-out source/render/r_model_soft.c,$(ENGINE)) \
+SOURCES := $(filter-out source/render/r_model_soft.c source/net_udp_bsd.c,$(ENGINE)) \
     $(wildcard source/platform/xbox360/*.c source/platform/xbox360/xenos/*.c)
 OBJECTS := $(patsubst source/%.c,$(BUILD)/%.o,$(SOURCES))
 SHADERS := $(wildcard source/platform/xbox360/xenos/shaders/*)

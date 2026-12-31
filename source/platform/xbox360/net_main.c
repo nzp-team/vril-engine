@@ -20,6 +20,7 @@
 // net_main.c
 
 #include "../../nzportable_def.h"
+#include "../../net_connect.h"
 #include "../../net_vcr.h"
 
 qsocket_t * net_activeSockets = NULL;
@@ -402,13 +403,9 @@ NET_Connect(char * host)
             }
 
 JustDoIt:
-    for (net_driverlevel = 0 ; net_driverlevel < numdrivers; net_driverlevel++) {
-        if (net_drivers[net_driverlevel].initialized == false)
-            continue;
-        ret = dfunc.Connect(host);
-        if (ret)
-            return ret;
-    }
+    ret = NET_ConnectDrivers(host, numdrivers);
+    if (ret)
+        return ret;
 
     if (host) {
         Con_Printf("\n");

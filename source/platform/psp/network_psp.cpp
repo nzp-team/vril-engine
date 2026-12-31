@@ -34,6 +34,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include <arpa/inet.h>	// inet_addr
 #include <netinet/in.h>	// sockaddr_in
 #include <sys/socket.h>	// PSP socket API.
+#include <errno.h>
 #include <sys/fcntl.h>
 #include <sys/ioctl.h>
 #include <unistd.h>
@@ -90,6 +91,8 @@ static const pdpStatStruct *FindPdpStat (int socket, const pdpStatStruct *stat)
 }
 
 
+#include "../../net_listener.h"
+
 namespace quake
 {
 	namespace network
@@ -98,7 +101,7 @@ namespace quake
 		{
 			static int accept_socket = -1;		// socket for fielding new connections
 			static int control_socket = -1;
-			static int broadcast_socket = 0;
+			static int broadcast_socket = -1;
 			static struct qsockaddr broadcast_addr;
 			static int my_addr = 0;
 
@@ -184,7 +187,7 @@ namespace quake
 					pspSdkInetTerm();
 					sceUtilityUnloadNetModule(PSP_NET_MODULE_INET);
 					sceUtilityUnloadNetModule(PSP_NET_MODULE_COMMON);
-					Sys_Error("Unable to open control socket\n");
+					return -1;
 				}
 
 				((struct sockaddr_in *)&broadcast_addr)->sin_family = AF_INET;
@@ -220,24 +223,14 @@ namespace quake
 
 			//=============================================================================
 
+			qboolean adopt_listener (int socket)
+			{
+				return NET_AdoptListener (&accept_socket, socket);
+			}
+
 			void listen (qboolean state)
 			{
-				// enable listening
-				if (state)
-				{
-					if (accept_socket != -1)
-						return;
-					if ((accept_socket = open_socket(net_hostport)) == -1)
-						Sys_Error ("Unable to open accept socket\n");
-					return;
-				}
-
-				// disable listening
-				if (accept_socket == -1)
-					return;
-				close_socket(accept_socket);
-
-				accept_socket = -1;
+				NET_SetListener (&accept_socket, state, open_socket, close_socket, "UDP");
 			}
 
 			//=============================================================================
@@ -245,10 +238,13 @@ namespace quake
 			int open_socket (int port)
 			{
 				int newsocket;
-				struct sockaddr_in address;
+				struct sockaddr_in address = {};
+				const char *operation = "nonblocking";
 
-				if ((newsocket = socket (PF_INET, SOCK_DGRAM, IPPROTO_UDP)) == -1)
+				if ((newsocket = socket (PF_INET, SOCK_DGRAM, IPPROTO_UDP)) == -1) {
+					Con_Printf("UDP socket port %d: %d\n", port, errno);
 					return -1;
+				}
 
 				int val = 1;
 				if(setsockopt(newsocket, SOL_SOCKET, SO_NONBLOCK, &val, sizeof(val)) < 0)
@@ -257,14 +253,15 @@ namespace quake
 				address.sin_family = AF_INET;
 				address.sin_addr.s_addr = INADDR_ANY;
 				address.sin_port = htons(port);
+				operation = "bind";
 				if( bind (newsocket, (sockaddr *)&address, sizeof(address)) == -1)
 					goto ErrorReturn;
 
-				printf("got here4\n");
 				return newsocket;
 
 			ErrorReturn:
-				close(newsocket);
+				Con_Printf("UDP %s port %d: %d\n", operation, port, errno);
+				close_socket(newsocket);
 				return -1;
 			}
 
@@ -273,8 +270,11 @@ namespace quake
 			int close_socket (int socket)
 			{
 				if (socket == broadcast_socket)
-					broadcast_socket = 0;
-				return close(socket);
+					broadcast_socket = -1;
+				int result = close(socket);
+				if (result < 0)
+					Con_Printf("UDP close %d: %d\n", socket, errno);
+				return result;
 			}
 
 			int connect (int socket, struct qsockaddr *addr)
@@ -311,8 +311,8 @@ namespace quake
 				ret = recvfrom (socket, buf, len, 0, (struct sockaddr *)addr, (socklen_t*)&addrlen);
 				if (ret == -1)
 				{
-					int errno = sceNetInetGetErrno();
-					if(errno == EWOULDBLOCK || errno == ECONNREFUSED)
+					int socket_error = sceNetInetGetErrno();
+					if (socket_error == EWOULDBLOCK || socket_error == ECONNREFUSED)
 					{
 						return 0;
 					}
@@ -343,8 +343,6 @@ namespace quake
 
 				if (socket != broadcast_socket)
 				{
-					if (broadcast_socket != 0)
-						Sys_Error("Attempted to use multiple broadcasts sockets\n");
 					ret = make_socket_broadcast_capable (socket);
 					if (ret == -1)
 					{
@@ -366,12 +364,12 @@ namespace quake
 				//ret = sceNetInetSendto (socket, buf, len, 0, (struct sockaddr *)addr, sizeof(struct qsockaddr));
 				if (ret == -1)
 				{
-					int errno = sceNetInetGetErrno();
-					if(errno == EWOULDBLOCK || errno == ECONNREFUSED)
+					int socket_error = sceNetInetGetErrno();
+					if (socket_error == EWOULDBLOCK || socket_error == ECONNREFUSED)
 					{
 						return 0;
 					}
-					Con_Printf("Failed to send message, errno=%08X\n", errno);
+					Con_Printf("Failed to send message, errno=%08X\n", socket_error);
 				}
 				return ret;
 			}
@@ -744,22 +742,14 @@ namespace quake
 
 			//=============================================================================
 
+			qboolean adopt_listener (int socket)
+			{
+				return NET_AdoptListener (&accept_socket, socket);
+			}
+
 			void listen (qboolean state)
 			{
-				// enable listening
-				if (state)
-				{
-					if (accept_socket != -1)
-						return;
-					accept_socket = open_socket(net_hostport);
-					return;
-				}
-
-				// disable listening
-				if (accept_socket == -1)
-					return;
-				close_socket(accept_socket);
-				accept_socket = -1;
+				NET_SetListener (&accept_socket, state, open_socket, close_socket, "AdHoc");
 			}
 
 			//=============================================================================

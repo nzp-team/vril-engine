@@ -38,6 +38,8 @@ function prepare_lan_ethernet()
             ;;
     esac
 
+    # Each emulator launch can generate a different MAC address.
+    : > "${log%.log}.leases"
     dnsmasq --conf-file=/dev/null --no-daemon --port=0 --dhcp-authoritative --interface="${lan_interface}" --bind-interfaces \
         --dhcp-range="${lan_platform_address},${lan_platform_address},255.255.255.0,5m" \
         --log-dhcp --dhcp-option=3 --dhcp-option=6 --dhcp-leasefile="${log%.log}.leases" \

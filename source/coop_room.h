@@ -27,7 +27,7 @@ enum
 };
 
 qboolean NET_RoomGetListing (coop_room_listing_t *listing);
-qboolean NET_RoomAnswerQuery (net_landriver_t *driver, int socket, const byte *data, int size, struct qsockaddr *address);
+qboolean NET_RoomHandleListenerPacket (net_landriver_t *driver, int socket, const byte *data, int size, struct qsockaddr *address);
 void NET_RoomCacheListing (hostcache_t *entry, const coop_room_listing_t *listing);
 char *NET_RoomPlatformTag (byte platform);
 int NET_RoomListingRound (const coop_room_listing_t *listing);

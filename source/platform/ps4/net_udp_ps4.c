@@ -17,6 +17,7 @@
  */
 
 #include "../../nzportable_def.h"
+#include "../../net_listener.h"
 #include "net_udp.h"
 #include <orbis/Net.h>
 #include <orbis/NetCtl.h>
@@ -58,16 +59,23 @@ UDP_OpenSocket(int port)
     int socket  = sceNetSocket("vril UDP", ORBIS_NET_AF_INET, ORBIS_NET_SOCK_DGRAM, 0);
     struct qsockaddr addr;
 
-    if (socket < 0)
+    if (socket < 0) {
+        Con_Printf("UDP socket port %d: %d\n", port, socket);
         return -1;
+    }
 
     Address(&addr, 0, port);
 
-    if (sceNetSetsockopt(socket, SOL_SOCKET_PS4, SO_NBIO_PS4, &enabled, sizeof(enabled)) < 0 ||
-      sceNetBind(socket, (OrbisNetSockaddr *) &addr, sizeof(addr)) < 0)
-    {
-        sceNetSocketClose(socket);
-
+    int result = sceNetSetsockopt(socket, SOL_socketET_PS4, SO_NBIO_PS4, &enabled, sizeof(enabled));
+    if (result < 0)
+        Con_Printf("UDP nonblocking port %d: %d\n", port, result);
+    else {
+        result = sceNetBind(socket, (OrbisNetSockaddr *) &addr, sizeof(addr));
+        if (result < 0)
+            Con_Printf("UDP bind port %d: %d\n", port, result);
+    }
+    if (result < 0) {
+        UDP_CloseSocket(socket);
         return -1;
     }
 
@@ -77,7 +85,10 @@ UDP_OpenSocket(int port)
 int
 UDP_CloseSocket(int socket)
 {
-    return sceNetSocketClose(socket);
+    int result = sceNetSocketClose(socket);
+    if (result < 0)
+        Con_Printf("UDP close %d: %d\n", socket, result);
+    return result;
 }
 
 int
@@ -119,16 +130,14 @@ UDP_Init(void)
     return control_socket;
 }
 
-void
-UDP_Listen(qboolean enabled)
+qboolean UDP_AdoptListener(int socket)
 {
-    if (enabled && accept_socket < 0)
-        accept_socket = UDP_OpenSocket(net_hostport);
+    return NET_AdoptListener (&accept_socket, socket);
+}
 
-    if (!enabled && accept_socket >= 0) {
-        UDP_CloseSocket(accept_socket);
-        accept_socket = -1;
-    }
+void UDP_Listen (qboolean state)
+{
+    NET_SetListener (&accept_socket, state, UDP_OpenSocket, UDP_CloseSocket, "UDP");
 }
 
 void

@@ -75,6 +75,7 @@ COMMON_OBJS = \
 	source/menu/menu_helper.o \
 	source/menu/menu_main.o \
 	source/coop_room.o \
+	source/net_connect.o \
 	source/menu/menu_stockmaps.o \
 	source/menu/menu_lobby.o \
 	source/menu/menu_gamesettings.o \
@@ -90,6 +91,7 @@ COMMON_OBJS = \
 	source/menu/menu_bios.o \
 	source/menu/menu_credits.o \
 	source/platform/psp/net_dgrm.o \
+	source/net_datagram.o \
 	source/net_loop.o \
 	source/platform/psp/net_main.o \
 	source/net_vcr.o \
@@ -156,7 +158,7 @@ LIBS		= $(GPROF_LIBS) $(GU_LIBS) $(AUDIO_LIBS) $(MISC_LIBS) $(STD_LIBS) $(NET_LI
 CFLAGS = -DR_WORLD_VERTEX_SIZE=5 -DR_WORLD_POSITION=2 -DR_WORLD_UV=0 -DR_WORLD_LIGHTMAP_UV=-1 \
 		-DR_LIGHTMAP_DARK_LIGHTS=1 -DR_DEFAULT_LIGHTMAP_FASTALLOC=\"1\" -DR_KEEP_SPRITES=1 -DR_KEEP_ALIAS_TEXTURES=0 -DR_ALIAS_VERTEX_TYPE=int8_t -DR_ALIAS_LIGHT_DIVISOR=200 -DR_ALIAS_BRIGHTNESS=32 -DR_ALIAS_LIMB_BRIGHTNESS=0 \
 		-DR_ALIAS_LIGHT_MAX=125 -DR_NEAR_CLIP=6 -DR_DEFAULT_VSYNC=\"0\" -DR_DEFAULT_WATERALPHA=\"0.6\" \
-		-ffast-math -O3 -Ofast -G0 -Wall $(GPROF_FLAGS) -DPSP $(MODE) $(HARDWARE_VIDEO_ONLY_FLAGS) \
+		-ffast-math -O3 -Ofast -G0 -Wall $(GPROF_FLAGS) -DPSP -DMENU_COOPERATIVE -DNET_SUPPORTS_ADHOC -DNET_ADHOC_RECONNECT_ON_SCAN -DNET_CUSTOM_DATAGRAM_SEND $(MODE) $(HARDWARE_VIDEO_ONLY_FLAGS) \
 		-DSWIZZLE32 -DPSP_MP3_HWDECODE -DFULLBRIGHT -DHL_RENDER -Wno-strict-aliasing -DPSP_VFPU -DPLATFORM_DIRECTORY="psp" \
 		-DPLATFORM_RENDERER="gu" -DMAX_AI_COUNT=12 -DRENDERER_SUPPORTS_DITHERING -DPLATFORM_KEYBOARD_OSK \
 		-DPLATFORM_HAS_ONE_ANALOG_STICK

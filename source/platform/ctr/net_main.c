@@ -20,7 +20,9 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 // net_main.c
 
 #include "../../nzportable_def.h"
+#include "../../net_connect.h"
 #include "../../net_vcr.h"
+#include "net_udp.h"
 
 qsocket_t	*net_activeSockets = NULL;
 qsocket_t	*net_freeSockets = NULL;
@@ -364,27 +366,6 @@ NET_Connect
 
 int hostCacheCount = 0;
 hostcache_t hostcache[HOSTCACHESIZE];
-
-static qsocket_t *NET_ConnectDrivers (char *host, int numdrivers)
-{
-	qsocket_t *ret;
-
-	for (net_driverlevel=0 ; net_driverlevel<numdrivers; net_driverlevel++)
-	{
-		if (net_drivers[net_driverlevel].initialized == false)
-			continue;
-		ret = dfunc.Connect (host);
-		if (ret)
-			return ret;
-	}
-	return NULL;
-}
-
-qsocket_t *NET_ConnectAddress (char *address)
-{
-	SetNetTime ();
-	return NET_ConnectDrivers (address, net_numdrivers);
-}
 
 qsocket_t *NET_Connect (char *host)
 {
@@ -913,6 +894,7 @@ void		NET_Shutdown (void)
 {
 	qsocket_t	*sock;
 
+	UDP_CancelInfrastructure ();
 	SetNetTime();
 
 	for (sock = net_activeSockets; sock; sock = sock->next)

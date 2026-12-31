@@ -30,13 +30,21 @@ int 			small_bar_height = 2;
 int 			num_stock_maps;
 char*			current_selected_bsp;
 
-/*
-======================
-Menu_LoadPics
-======================
-*/
-void Menu_LoadPics ()
+qboolean Menu_PreparePics (void)
 {
+	static qboolean loaded, loading;
+	static unsigned int loaded_generation;
+	unsigned int generation = Hyena_TextureGeneration ();
+
+	if (loaded && loaded_generation == generation)
+		return true;
+
+	if (!loading)
+	{
+		loading = true;
+		return false;
+	}
+
 	menu_bk 			= Image_LoadImage("gfx/menu/menu_background", IMAGE_TGA, 0, false, false);
 	menu_social 		= Image_LoadImage("gfx/menu/social", IMAGE_TGA, 0, false, false);
 	menu_badges 		= Image_LoadImage("gfx/menu/map_badges", IMAGE_TGA, 0, false, false);
@@ -46,6 +54,12 @@ void Menu_LoadPics ()
 	menu_portraits[2] 	= Image_LoadImage("gfx/portraits/portrait_2", IMAGE_TGA, 0, false, false);
 
 	Menu_Preload_Custom_Images ();
+	menu_background = menu_bk;
+	menu_changetime = 0;
+	loaded_generation = generation;
+	loaded = true;
+	loading = false;
+	return true;
 }
 
 image_t Menu_PickBackground (void)

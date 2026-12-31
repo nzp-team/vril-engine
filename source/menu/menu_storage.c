@@ -19,6 +19,8 @@
 #include "../nzportable_def.h"
 #include "menu_defs.h"
 
+#ifndef DISABLE_ASSET_CACHE
+
 static void Menu_Storage_ApplyAssetCache (void)
 {
 	Cvar_SetValue("asset_cache", !asset_cache.value);
@@ -73,3 +75,4 @@ void Menu_Storage_Draw (void)
 	Menu_DrawDivider(-1.5);
 	Menu_DrawButton(-1, 4, "BACK", "Return to Configuration Menu.", Menu_Configuration_Set);
 }
+#endif

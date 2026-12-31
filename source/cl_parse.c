@@ -330,6 +330,7 @@ void CL_ParseServerInfo (void)
 	int		nummodels, numsounds;
 	char	model_precache[MAX_MODELS][MAX_QPATH];
 	char	sound_precache[MAX_SOUNDS][MAX_QPATH];
+	double precache_start = Sys_FloatTime ();
 
 	//void R_PreMapLoad (char *);
 
@@ -508,6 +509,8 @@ void CL_ParseServerInfo (void)
 	if (!vid_headless)
 		HUD_NewMap ();
 	LoadingScreen_MarkPrecacheComplete();
+	if (cls.netcon && cls.netcon->driver != 0)
+		Con_Printf ("Client: loaded %d models and %d sounds in %.1fs\n", nummodels - 1, numsounds - 1, Sys_FloatTime () - precache_start);
 
 }
 
@@ -523,6 +526,11 @@ relinked.  Other attributes can change without relinking.
 */
 int	bitcounts[16];
 
+static int CL_ModelFrame (const model_t *model, int frame)
+{
+	return model && model->type == mod_sprite && model->numframes == 1 ? 0 : frame;
+}
+
 static void CL_ParseEntityUpdate (int num, int bits)
 {
 	int			i;
@@ -530,6 +538,7 @@ static void CL_ParseEntityUpdate (int num, int bits)
 	int			modnum;
 	qboolean	forcelink;
 	entity_t	*ent;
+	int frame;
 
 	if (cls.signon == SIGNONS - 1)
 	{	// first update is the final signon stage
@@ -576,10 +585,8 @@ static void CL_ParseEntityUpdate (int num, int bits)
 			forcelink = true;	// hack to make null model players work
 	}
 
-	if (bits & U_FRAME)
-		ent->frame = MSG_ReadByte ();
-	else
-		ent->frame = ent->baseline.frame;
+	frame = (bits & U_FRAME) ? MSG_ReadByte () : ent->baseline.frame;
+	ent->frame = CL_ModelFrame (model, frame);
 
 	if (bits & U_COLORMAP)
 		i = MSG_ReadByte();
@@ -975,7 +982,7 @@ void CL_ParseStatic (qboolean extended)
 
 // copy it to the current state
 	ent->model = cl.model_precache[ent->baseline.modelindex];
-	ent->frame = ent->baseline.frame;
+	ent->frame = CL_ModelFrame (ent->model, ent->baseline.frame);
 	ent->colormap = vid.colormap;
 	ent->skinnum = ent->baseline.skin;
 	ent->scale = extended ? MSG_ReadByte () : ENTSCALE_DEFAULT;

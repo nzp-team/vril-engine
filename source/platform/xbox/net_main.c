@@ -20,6 +20,7 @@
 // net_main.c
 
 #include "../../nzportable_def.h"
+#include "../../net_connect.h"
 #include "../../net_vcr.h"
 
 qsocket_t * net_activeSockets = NULL;
@@ -350,29 +351,6 @@ Slist_Poll(void * unused)
 
 int hostCacheCount = 0;
 hostcache_t hostcache[HOSTCACHESIZE];
-
-static qsocket_t *
-NET_ConnectDrivers(char * host, int numdrivers)
-{
-    qsocket_t * ret;
-
-    for (net_driverlevel = 0 ; net_driverlevel < numdrivers; net_driverlevel++) {
-        if (net_drivers[net_driverlevel].initialized == false)
-            continue;
-        ret = dfunc.Connect(host);
-        if (ret)
-            return ret;
-    }
-
-    return NULL;
-}
-
-qsocket_t *
-NET_ConnectAddress(char * address)
-{
-    SetNetTime();
-    return NET_ConnectDrivers(address, net_numdrivers);
-}
 
 qsocket_t *
 NET_Connect(char * host)

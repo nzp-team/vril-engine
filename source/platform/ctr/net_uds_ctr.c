@@ -18,10 +18,13 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 */
 
 #include "../../nzportable_def.h"
+#include "../../net_listener.h"
 #include "../../net_adhoc.h"
 #include "../../coop_room.h"
+#include "../../net_udp_platform.h"
 #include "net_udp.h"
 #include <3ds.h>
+#include <errno.h>
 
 #define UDS_GAME_ID 0x4e5a5031u
 #define UDS_CHANNEL 1
@@ -29,16 +32,25 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #define UDS_ADDRESS_FAMILY 30
 #define UDS_EPHEMERAL_PORT 30000
 #define UDS_HEADER_SIZE 8
+#define UDS_RECEIVE_QUEUE 3
+
+typedef struct
+{
+	unsigned short peer;
+	int size;
+	byte data[NET_DATAGRAMSIZE + 2];
+} uds_packet_t;
 
 typedef struct
 {
 	unsigned short port;
 	unsigned short peer;
-	unsigned short peer_port;
 	unsigned short sequence;
 	int size;
 	int received;
-	byte data[NET_DATAGRAMSIZE + 2];
+	int head;
+	int count;
+	uds_packet_t packets[UDS_RECEIVE_QUEUE];
 } uds_socket_t;
 
 static const char uds_passphrase[] = "NZP";
@@ -49,9 +61,40 @@ static coop_room_listing_t uds_room;
 static double uds_publish_at;
 static unsigned short uds_node;
 static unsigned short uds_sequence;
+static unsigned int uds_next_port = UDS_EPHEMERAL_PORT;
 static int uds_accept_socket = -1;
 static qboolean uds_initialized;
 static qboolean uds_hosting;
+static char uds_error[80];
+
+char *NET_AdhocError (char *fallback)
+{
+	return uds_error[0] ? uds_error : fallback;
+}
+
+static qboolean UDS_Failed (const char *operation, Result result)
+{
+	if (R_SUCCEEDED(result))
+		return false;
+	snprintf (uds_error, sizeof(uds_error), "UDS %s: 0x%08X", operation, (unsigned)result);
+	Con_Printf ("%s\n", uds_error);
+	return true;
+}
+
+// Rate-limit transport errors without replacing the menu error.
+static qboolean UDS_TransportFailed (const char *operation, Result result)
+{
+	static double next_log;
+	if (R_SUCCEEDED(result))
+		return false;
+	double now = Sys_FloatTime ();
+	if (now >= next_log)
+	{
+		Con_Printf ("UDS %s: 0x%08X (node %d)\n", operation, (unsigned)result, uds_node);
+		next_log = now + 1;
+	}
+	return true;
+}
 
 extern net_landriver_t ctr_uds_driver;
 
@@ -85,7 +128,7 @@ static void UDS_Pump (void)
 	for (attempt = 0; attempt < 24; attempt++)
 	{
 		length = 0;
-		if (R_FAILED(udsPullPacket (&uds_binding, frame, sizeof(frame), &length, &peer)) || !length)
+		if (UDS_TransportFailed ("receive", udsPullPacket (&uds_binding, frame, sizeof(frame), &length, &peer)) || !length)
 			break;
 		if (length <= UDS_HEADER_SIZE)
 			continue;
@@ -97,14 +140,16 @@ static void UDS_Pump (void)
 			continue;
 
 		socket = &uds_sockets[i];
-		if (socket->size && socket->received == socket->size)
+		if (socket->count == UDS_RECEIVE_QUEUE)
 			continue;
+
+		uds_packet_t *packet = &socket->packets[(socket->head + socket->count) % UDS_RECEIVE_QUEUE];
 
 		sequence = UDS_ReadShort (frame + 2);
 		total = UDS_ReadShort (frame + 4);
 		offset = UDS_ReadShort (frame + 6);
 		payload = length - UDS_HEADER_SIZE;
-		if (total < 3 || total > sizeof(socket->data) || offset + payload > total)
+		if (total < 3 || total > sizeof(packet->data) || offset + payload > total)
 			continue;
 
 		if (!offset)
@@ -117,30 +162,57 @@ static void UDS_Pump (void)
 		if (socket->peer != peer || socket->sequence != sequence || socket->size != total || socket->received != offset)
 			continue;
 
-		memcpy (socket->data + offset, frame + UDS_HEADER_SIZE, payload);
+		memcpy (packet->data + offset, frame + UDS_HEADER_SIZE, payload);
 		socket->received += payload;
 		if (socket->received == total)
-			socket->peer_port = UDS_ReadShort (socket->data);
+		{
+			packet->peer = peer;
+			packet->size = total;
+			socket->count++;
+			socket->size = socket->received = 0;
+		}
 	}
+}
+
+static int UDS_PortOwner (int port)
+{
+	for (int i = 0; i < UDS_SOCKET_COUNT; i++)
+		if (uds_sockets[i].port == port)
+			return i;
+	return -1;
 }
 
 static int UDS_OpenSocket (int port)
 {
-	int i;
+	int slot = UDS_PortOwner (0);
+	int owner;
 
-	for (i = 0; i < UDS_SOCKET_COUNT; i++)
+	uds_error[0] = 0;
+	if (!port)
 	{
-		if (port && uds_sockets[i].port == port)
-			return -1;
-	}
-	for (i = 0; i < UDS_SOCKET_COUNT; i++)
-	{
-		if (!uds_sockets[i].port)
+		do
 		{
-			uds_sockets[i].port = port ? port : UDS_EPHEMERAL_PORT + i;
-			return i;
-		}
+			port = uds_next_port++;
+			if (uds_next_port > 65535)
+				uds_next_port = UDS_EPHEMERAL_PORT;
+		} while (port == net_hostport || UDS_PortOwner (port) >= 0);
 	}
+
+	owner = UDS_PortOwner (port);
+	if (port < 1 || port > 65535)
+		snprintf (uds_error, sizeof(uds_error), "UDS invalid port %d", port);
+	else if (owner >= 0)
+		snprintf (uds_error, sizeof(uds_error), "UDS port %d busy (slot %d)", port, owner);
+	else if (slot < 0)
+		snprintf (uds_error, sizeof(uds_error), "UDS full (%d slots), port %d", UDS_SOCKET_COUNT, port);
+	else
+	{
+		uds_sockets[slot].port = port;
+		Con_DPrintf ("UDS opened slot %d port %d\n", slot, port);
+		return slot;
+	}
+
+	Con_Printf ("%s, node %d, listener %d, drivers %d\n", uds_error, uds_node, uds_accept_socket, net_numlandrivers);
 	return -1;
 }
 
@@ -150,15 +222,16 @@ static int UDS_CloseSocket (int index)
 	return 0;
 }
 
+static qboolean UDS_AdoptListener(int socket)
+{
+	if (socket < 0 || socket >= UDS_SOCKET_COUNT || !uds_sockets[socket].port)
+		return false;
+	return NET_AdoptListener (&uds_accept_socket, socket);
+}
+
 static void UDS_Listen (qboolean state)
 {
-	if (state && uds_accept_socket < 0)
-		uds_accept_socket = UDS_OpenSocket (net_hostport);
-	else if (!state && uds_accept_socket >= 0)
-	{
-		UDS_CloseSocket (uds_accept_socket);
-		uds_accept_socket = -1;
-	}
+	NET_SetListener (&uds_accept_socket, state, UDS_OpenSocket, UDS_CloseSocket, "UDS");
 }
 
 static void UDS_Shutdown (void)
@@ -203,7 +276,7 @@ static int UDS_CheckNewConnections (void)
 
 	UDS_Pump ();
 	socket = &uds_sockets[uds_accept_socket];
-	return socket->size && socket->received == socket->size ? uds_accept_socket : -1;
+	return socket->count ? uds_accept_socket : -1;
 }
 
 static int UDS_Read (int index, byte *data, int size, struct qsockaddr *address)
@@ -212,16 +285,19 @@ static int UDS_Read (int index, byte *data, int size, struct qsockaddr *address)
 	int length;
 
 	UDS_Pump ();
-	if (!socket->size || socket->received != socket->size)
+	if (!socket->count)
 		return 0;
 
-	length = socket->size - 2;
-	socket->size = socket->received = 0;
-	if (length > size || !socket->peer_port)
+	uds_packet_t *packet = &socket->packets[socket->head];
+	socket->head = (socket->head + 1) % UDS_RECEIVE_QUEUE;
+	socket->count--;
+	length = packet->size - 2;
+	unsigned short port = UDS_ReadShort (packet->data);
+	if (length > size || !port)
 		return 0;
 
-	UDS_SetAddress (address, socket->peer, socket->peer_port);
-	memcpy (data, socket->data + 2, length);
+	UDS_SetAddress (address, packet->peer, port);
+	memcpy (data, packet->data + 2, length);
 	return length;
 }
 
@@ -249,7 +325,7 @@ static int UDS_Write (int index, byte *data, int size, struct qsockaddr *address
 			UDS_WriteShort (frame + UDS_HEADER_SIZE, uds_sockets[index].port);
 		memcpy (frame + UDS_HEADER_SIZE + header, data + sent, count);
 
-		if (R_FAILED(udsSendTo (node, UDS_CHANNEL, UDS_SENDFLAG_Default, frame, UDS_HEADER_SIZE + header + count)))
+		if (UDS_TransportFailed ("send", udsSendTo (node, UDS_CHANNEL, UDS_SENDFLAG_Default, frame, UDS_HEADER_SIZE + header + count)))
 			return 0;
 	}
 	return size;
@@ -318,7 +394,7 @@ net_landriver_t ctr_uds_driver = {
 	UDS_Init, UDS_Shutdown, UDS_Listen, UDS_OpenSocket, UDS_CloseSocket,
 	UDS_Connect, UDS_CheckNewConnections, UDS_Read, UDS_Write, UDS_Broadcast,
 	UDS_AddrToString, UDS_StringToAddr, UDS_GetSocketAddr, UDS_GetNameFromAddr,
-	UDS_StringToAddr, UDS_AddrCompare, UDS_GetSocketPort, UDS_SetSocketPort
+	UDS_StringToAddr, UDS_AddrCompare, UDS_GetSocketPort, UDS_SetSocketPort, UDS_AdoptListener
 };
 
 static qboolean UDS_EnableDriver (void)
@@ -332,14 +408,16 @@ static qboolean UDS_EnableDriver (void)
 	net_landrivers[1].initialized = true;
 	net_landrivers[1].controlSock = socket;
 	net_numlandrivers = 2;
+	Con_DPrintf ("UDS ready: node %d, control %d, drivers %d\n", uds_node, socket, net_numlandrivers);
 	return true;
 }
 
 int NET_SetAdhoc (qboolean adhoc, qboolean hosting)
 {
 	udsNetworkStruct network;
-	int socket;
+	int socket, status;
 
+	uds_error[0] = 0;
 	if (sv.active || cls.state == ca_connected || slistInProgress)
 		return -1;
 
@@ -353,22 +431,28 @@ int NET_SetAdhoc (qboolean adhoc, qboolean hosting)
 	if (!adhoc)
 	{
 		if (net_landrivers[0].initialized)
-			return 1;
-		socket = UDP_Init ();
-		if (socket < 0)
-			return -1;
+		{
+			if (UDP_InfrastructureReady () && UDP_LastOpenErrno () != ENETDOWN)
+				return 1;
+			UDP_Shutdown ();
+			net_landrivers[0].initialized = false;
+		}
+		status = UDP_PrepareInfrastructure (&socket);
+		if (status <= 0)
+			return status;
 		net_landrivers[0].initialized = true;
 		net_landrivers[0].controlSock = socket;
 		return 1;
 	}
 
+	UDP_CancelInfrastructure ();
 	if (net_landrivers[0].initialized)
 	{
 		UDP_Shutdown ();
 		net_landrivers[0].initialized = false;
 	}
 
-	if (R_FAILED(udsInit(0x10000, NULL)))
+	if (UDS_Failed ("init", udsInit(0x10000, NULL)))
 		return -1;
 
 	uds_initialized = true;
@@ -376,7 +460,7 @@ int NET_SetAdhoc (qboolean adhoc, qboolean hosting)
 		return 1;
 
 	udsGenerateDefaultNetworkStruct (&network, UDS_GAME_ID, 0, MAX_SQUAD_PLAYERS);
-	if (R_FAILED(udsCreateNetwork(&network, uds_passphrase, sizeof(uds_passphrase), &uds_binding, UDS_CHANNEL, UDS_DEFAULT_RECVBUFSIZE)))
+	if (UDS_Failed ("create", udsCreateNetwork(&network, uds_passphrase, sizeof(uds_passphrase), &uds_binding, UDS_CHANNEL, UDS_DEFAULT_RECVBUFSIZE)))
 	{
 		UDS_Shutdown ();
 		return -1;
@@ -384,7 +468,10 @@ int NET_SetAdhoc (qboolean adhoc, qboolean hosting)
 
 	uds_hosting = true;
 	uds_node = UDS_HOST_NETWORKNODEID;
-	return UDS_EnableDriver () ? 1 : -1;
+	if (UDS_EnableDriver ())
+		return 1;
+	UDS_Shutdown ();
+	return -1;
 }
 
 void NET_AdhocLeave (void)
@@ -418,9 +505,10 @@ qboolean NET_AdhocScan (void)
 	coop_room_listing_t room;
 	hostcache_t *entry;
 
+	uds_error[0] = 0;
 	hostCacheCount = 0;
 	UDS_DisconnectClient ();
-	if (!uds_initialized || uds_node || R_FAILED(udsScanBeacons(scan_buffer, sizeof(scan_buffer), &networks, &count, UDS_GAME_ID, 0, NULL, false)))
+	if (!uds_initialized || uds_node || UDS_Failed ("scan", udsScanBeacons(scan_buffer, sizeof(scan_buffer), &networks, &count, UDS_GAME_ID, 0, NULL, false)))
 	{
 		free (networks);
 		return false;
@@ -449,15 +537,16 @@ qboolean NET_AdhocJoin (int room)
 {
 	udsConnectionStatus status;
 
+	uds_error[0] = 0;
 	if (!uds_initialized || uds_hosting || room < 0 || room >= hostCacheCount)
 		return false;
 
 	UDS_DisconnectClient ();
 
-	if (R_FAILED(udsConnectNetwork(&uds_rooms[room], uds_passphrase, sizeof(uds_passphrase), &uds_binding, UDS_BROADCAST_NETWORKNODEID, UDSCONTYPE_Client, UDS_CHANNEL, UDS_DEFAULT_RECVBUFSIZE)))
+	if (UDS_Failed ("connect", udsConnectNetwork(&uds_rooms[room], uds_passphrase, sizeof(uds_passphrase), &uds_binding, UDS_BROADCAST_NETWORKNODEID, UDSCONTYPE_Client, UDS_CHANNEL, UDS_DEFAULT_RECVBUFSIZE)))
 		return false;
 
-	if (R_FAILED(udsGetConnectionStatus(&status)) || !status.cur_NetworkNodeID)
+	if (UDS_Failed ("status", udsGetConnectionStatus(&status)) || !status.cur_NetworkNodeID)
 	{
 		udsUnbind (&uds_binding);
 		udsDisconnectNetwork ();
@@ -465,7 +554,10 @@ qboolean NET_AdhocJoin (int room)
 	}
 
 	uds_node = status.cur_NetworkNodeID;
-	return UDS_EnableDriver ();
+	if (UDS_EnableDriver ())
+		return true;
+	UDS_DisconnectClient ();
+	return false;
 }
 
 void NET_AdhocPublish (void)
@@ -482,7 +574,7 @@ void NET_AdhocPublish (void)
 
 	uds_publish_at = now + 0.5;
 	NET_RoomGetListing (&listing);
-	if (memcmp(&uds_room, &listing, sizeof(listing)) && R_SUCCEEDED(udsSetApplicationData(&listing, sizeof(listing))))
+	if (memcmp(&uds_room, &listing, sizeof(listing)) && !UDS_TransportFailed ("publish", udsSetApplicationData(&listing, sizeof(listing))))
 		uds_room = listing;
 }
 
@@ -492,5 +584,5 @@ void NET_AdhocUnpublish (void)
 		return;
 
 	memset (&uds_room, 0, sizeof(uds_room));
-	udsSetApplicationData (&uds_room, sizeof(uds_room));
+	UDS_TransportFailed ("unpublish", udsSetApplicationData (&uds_room, sizeof(uds_room)));
 }

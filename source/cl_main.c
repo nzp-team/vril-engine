@@ -23,6 +23,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "menu/menu_defs.h"
 #ifdef MENU_COOPERATIVE
 #include "coop_room.h"
+#include "net_connect.h"
 #endif
 #include "cl_slist.h"
 

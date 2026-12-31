@@ -18,6 +18,8 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 */
 #include "../../nzportable_def.h"
+#include "../../net_listener.h"
+#include "../../coop_room.h"
 #include "net_udp.h"
 
 #include <arpa/inet.h>
@@ -137,21 +139,18 @@ void UDP_Shutdown (void)
 	ChangeThreadPriority (GetThreadId (), PS2_GAME_PRIORITY);
 }
 
+qboolean UDP_AdoptListener (int socket)
+{
+	return NET_AdoptListener (&net_acceptsocket, socket);
+}
+
 void UDP_Listen (qboolean state)
 {
-	int i;
-
-	if (state && net_acceptsocket == -1)
+	qboolean closing = !state && net_acceptsocket >= 0;
+	NET_SetListener (&net_acceptsocket, state, UDP_OpenSocket, UDP_CloseSocket, "UDP");
+	if (closing)
 	{
-		net_acceptsocket = UDP_OpenSocket (net_hostport);
-		if (net_acceptsocket == -1)
-			Con_Printf ("Could not open UDP port %d.\n", net_hostport);
-	}
-	else if (!state && net_acceptsocket != -1)
-	{
-		UDP_CloseSocket (net_acceptsocket);
-		net_acceptsocket = -1;
-		for (i = 0; i < (int)(sizeof(udp_peers) / sizeof(udp_peers[0])); i++)
+		for (int i = 0; i < (int)(sizeof(udp_peers) / sizeof(udp_peers[0])); i++)
 			UDP_CloseSocket (UDP_PEER_BASE + i);
 		udp_requests.head = udp_requests.count = 0;
 	}
@@ -163,16 +162,25 @@ int UDP_OpenSocket (int port)
 	int sock;
 
 	sock = socket (AF_INET, SOCK_DGRAM, 0);
-	if (sock == -1)
+	if (sock == -1) {
+		Con_Printf("UDP socket port %d: %d\n", port, errno);
 		return -1;
+	}
 
 	address.sin_len = sizeof(address);
 	address.sin_family = AF_INET;
 	address.sin_port = htons (port);
-	if (fcntl (sock, F_SETFL, O_NONBLOCK) == -1 || bind (sock, (struct sockaddr *)&address, sizeof(address)) == -1)
-	{
-		close (sock);
-		return -1;
+	int result = fcntl (sock, F_SETFL, O_NONBLOCK);
+	if (result < 0)
+	    Con_Printf("UDP nonblocking port %d: %d\n", port, errno);
+	else {
+	    result = bind (sock, (struct sockaddr *)&address, sizeof(address));
+	    if (result < 0)
+	        Con_Printf("UDP bind port %d: %d\n", port, errno);
+	}
+	if (result < 0) {
+	    UDP_CloseSocket(sock);
+	    return -1;
 	}
 
 	return sock;
@@ -207,7 +215,10 @@ int UDP_CloseSocket (int sock)
 		return 0;
 	}
 
-	return close (sock);
+	int result = close (sock);
+	if (result < 0)
+	    Con_Printf("UDP close %d: %d\n", sock, errno);
+	return result;
 }
 
 int UDP_Connect (int sock, struct qsockaddr *addr)
@@ -280,6 +291,10 @@ int UDP_CheckNewConnections (void)
 			packet.length = UDP_ReadSocket (net_acceptsocket, packet.data, sizeof(packet.data), &packet.address);
 			if (packet.length <= 0)
 				break;
+
+			if (NET_RoomHandleListenerPacket (&net_landrivers[0], net_acceptsocket,
+				packet.data, packet.length, &packet.address))
+				continue;
 
 			queue = UDP_ReceiveQueue (&packet);
 			if (!queue || queue->count == UDP_QUEUE_SIZE)

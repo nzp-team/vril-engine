@@ -22,7 +22,7 @@ LWIP_DIR := $(NXDK_DIR)/lib/net/lwip/src
 CPPFLAGS := -I$(BUILD) -Isource -I$(GLES_DIR)/include -I$(GLES_DIR)/lib/stb -I$(MINIMP3_DIR) \
 	-I$(NXDK_DIR)/lib/usb/libusbohci/inc -I$(NXDK_DIR)/lib/usb/libusbohci_xbox \
 	-I$(LWIP_DIR)/include -I$(NXDK_DIR)/lib/net/nforceif/include \
-	-DGLQUAKE -DPLATFORM_XBOX -DPLATFORM_DIRECTORY=xbox -DPLATFORM_RENDERER=gles \
+	-DGLQUAKE -DPLATFORM_XBOX -DMENU_COOPERATIVE -DPLATFORM_DIRECTORY=xbox -DPLATFORM_RENDERER=gles \
 	-DPLATFORM_HAS_CASE_INSENSITIVE_FILESYSTEM \
 	-DMAX_AI_COUNT=24 -DPLATFORM_SUPPORTS_RUMBLE -DPLATFORM_HAS_PRES_SENS_INPUTS \
 	-DPLATFORM_USES_GENERIC_GLYPHS -DPLATFORM_DISALLOW_GLYPH_OVERRIDE \
@@ -42,7 +42,7 @@ endif
 ENGINE_SOURCES := $(wildcard source/*.c) $(wildcard source/menu/*.c) $(wildcard source/qcvm/*.c) \
 	$(wildcard source/render/*.c) $(wildcard source/tests/*.c)
 XBOX_SOURCES := $(wildcard source/platform/xbox/*.c) $(wildcard source/platform/xbox/gles/*.c)
-SOURCES := $(filter-out source/render/r_model_soft.c,$(ENGINE_SOURCES)) $(XBOX_SOURCES)
+SOURCES := $(filter-out source/render/r_model_soft.c source/net_udp_bsd.c,$(ENGINE_SOURCES)) $(XBOX_SOURCES)
 OBJECTS := $(patsubst source/%.c,$(BUILD)/%.obj,$(SOURCES))
 
 # All archives and tools are prepared by Toolbox. Building Vril never fetches or builds dependencies.

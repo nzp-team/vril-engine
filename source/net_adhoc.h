@@ -26,7 +26,13 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 // Positive when ready, zero while a system dialog is open, negative on failure.
 int NET_SetAdhoc (qboolean adhoc, qboolean hosting);
 
-#ifdef __3DS__
+#ifdef NET_ASYNC_INFRASTRUCTURE
+void UDP_CancelInfrastructure (void);
+char *UDP_InfrastructureError (char *fallback);
+#endif
+
+#ifdef NET_ADHOC_BEACONS
+char *NET_AdhocError (char *fallback);
 void NET_AdhocLeave (void);
 qboolean NET_AdhocScan (void);
 qboolean NET_AdhocJoin (int room);

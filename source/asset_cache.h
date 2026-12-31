@@ -54,6 +54,72 @@ typedef struct {
     char     status[96];
 } asset_cache_build_t;
 
+#ifdef DISABLE_ASSET_CACHE
+static inline void AssetCache_Init(void) {}
+static inline void AssetCache_Shutdown(void) {}
+static inline void AssetCache_Flush(void) {}
+static inline void AssetCache_BuildFrame(void) {}
+static inline qboolean AssetCache_Enabled(void) { return false; }
+
+static inline uint32_t AssetCache_CRC32(const void *data, size_t size)
+{
+    (void)data;
+    (void)size;
+    return 0;
+}
+
+static inline uint32_t AssetCache_HashWords(const uint32_t *words, size_t count)
+{
+    (void)words;
+    (void)count;
+    return 0;
+}
+
+static inline qboolean AssetCache_FileCRC(FILE *file, size_t size, uint32_t *crc)
+{
+    (void)file;
+    (void)size;
+    (void)crc;
+    return false;
+}
+
+static inline qboolean AssetCache_Load(asset_cache_kind_t kind, const char *name,
+  uint32_t source_crc, uint32_t variant, asset_cache_data_t *result)
+{
+    (void)kind;
+    (void)name;
+    (void)source_crc;
+    (void)variant;
+    (void)result;
+    return false;
+}
+
+static inline qboolean AssetCache_Validate(asset_cache_kind_t kind, const char *name,
+  uint32_t source_crc, uint32_t variant, asset_cache_data_t *result)
+{
+    return AssetCache_Load(kind, name, source_crc, variant, result);
+}
+
+static inline qboolean AssetCache_Store(asset_cache_kind_t kind, const char *name,
+  uint32_t source_crc, uint32_t variant, const asset_cache_data_t *entry)
+{
+    (void)kind;
+    (void)name;
+    (void)source_crc;
+    (void)variant;
+    (void)entry;
+    return false;
+}
+
+static inline qboolean AssetCache_StoreStream(asset_cache_kind_t kind, const char *name,
+  uint32_t source_crc, uint32_t variant, const asset_cache_data_t *entry,
+  asset_cache_read_fn read, void *context)
+{
+    (void)read;
+    (void)context;
+    return AssetCache_Store(kind, name, source_crc, variant, entry);
+}
+#else
 extern cvar_t asset_cache, asset_cache_maxmb;
 void
 AssetCache_Init(void);
@@ -96,6 +162,7 @@ void
 AssetCache_BuildFrame(void);
 const asset_cache_build_t *
 AssetCache_GetBuildState(void);
+#endif
 
 #ifdef __cplusplus
 }
