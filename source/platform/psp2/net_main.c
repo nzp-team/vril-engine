@@ -20,6 +20,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 // net_main.c
 
 #include "../../nzportable_def.h"
+#include "../../net_connect.h"
 #include "../../net_vcr.h"
 
 cvar_t	net_messagetimeout = {"net_messagetimeout","300"};
@@ -119,6 +120,7 @@ qsocket_t *NET_NewQSocket (void)
 	sock->socket = 0;
 	sock->driverdata = NULL;
 	sock->canSend = true;
+	sock->net_wait = false;
 	sock->sendNext = false;
 	sock->lastMessageTime = net_time;
 	sock->ackSequence = 0;
@@ -351,27 +353,6 @@ NET_Connect
 
 int hostCacheCount = 0;
 hostcache_t hostcache[HOSTCACHESIZE];
-
-static qsocket_t *NET_ConnectDrivers (char *host, int numdrivers)
-{
-	qsocket_t *ret;
-
-	for (net_driverlevel=0 ; net_driverlevel<numdrivers; net_driverlevel++)
-	{
-		if (net_drivers[net_driverlevel].initialized == false)
-			continue;
-		ret = dfunc.Connect (host);
-		if (ret)
-			return ret;
-	}
-	return NULL;
-}
-
-qsocket_t *NET_ConnectAddress (char *address)
-{
-	SetNetTime ();
-	return NET_ConnectDrivers (address, net_numdrivers);
-}
 
 qsocket_t *NET_Connect (char *host)
 {

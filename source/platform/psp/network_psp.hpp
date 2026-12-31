@@ -37,6 +37,7 @@ namespace quake
 			int  init (void);
 			void shut_down (void);
 			void listen (qboolean state);
+			qboolean adopt_listener (int socket);
 			int  open_socket (int port);
 			int  close_socket (int socket);
 			int  connect (int socket, struct qsockaddr *addr);
@@ -61,6 +62,7 @@ namespace quake
 			int  init (void);
 			void shut_down (void);
 			void listen (qboolean state);
+			qboolean adopt_listener (int socket);
 			int  open_socket (int port);
 			int  close_socket (int socket);
 			int  connect (int socket, struct qsockaddr *addr);

@@ -40,6 +40,7 @@ COMMON_OBJS =	\
 	source/menu/menu_helper.o \
 	source/menu/menu_main.o \
 	source/coop_room.o \
+	source/net_connect.o \
 	source/menu/menu_stockmaps.o \
 	source/menu/menu_lobby.o \
 	source/menu/menu_gamesettings.o \
@@ -63,6 +64,7 @@ COMMON_OBJS =	\
 	source/mathlib.o \
 	source/matrixlib.o \
 	source/platform/psp2/net_dgrm.o \
+	source/net_datagram.o \
 	source/net_loop.o \
 	source/platform/psp2/net_main.o \
 	source/net_vcr.o \
@@ -141,7 +143,7 @@ CFLAGS  = -fsigned-char -Wl,-q -O3 -g -fno-optimize-sibling-calls \
 	-DGLQUAKE -DHAVE_OGGVORBIS -DHAVE_MPG123 -DHAVE_LIBSPEEXDSP \
 	-DUSE_AUDIO_RESAMPLER -DGIT_VERSION=\"$(GIT_VERSION)\" \
 	-DPLATFORM_DIRECTORY="psp2" -DPLATFORM_RENDERER="gl" -DMAX_AI_COUNT=24 \
-	-DENABLE_RAZOR_CAPTURE -D__PSP2__ -DPLATFORM_KEYBOARD_OSK \
+	-DENABLE_RAZOR_CAPTURE -D__PSP2__ -DMENU_COOPERATIVE -DNET_SUPPORTS_ADHOC -DNET_ADHOC_RECONNECT_ON_SCAN -DNET_DATAGRAM_WAIT_FOR_PEER -DPLATFORM_KEYBOARD_OSK \
 	-DPLATFORM_USES_GENERIC_GLYPHS -DPLATFORM_DISALLOW_GLYPH_OVERRIDE \
 	-DPLATFORM_SUPPORTS_GYRO -DPLATFORM_SUPPORTS_RUMBLE -DPLATFORM_SUPPORTS_LIGHTBAR
 

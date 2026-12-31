@@ -18,6 +18,7 @@
  *
  */
 #include "../../nzportable_def.h"
+#include "../../net_listener.h"
 #include "net_udp.h"
 #include <network/network.h>
 #include <pci/io.h>
@@ -91,9 +92,13 @@ UDP_OpenSocket(int port)
         if (socket->pcb)
             continue;
         socket->pcb = udp_new();
-        if (!socket->pcb)
+        if (!socket->pcb) {
+            Con_Printf("UDP allocation failed for port %d\n", port);
             return -1;
-        if (udp_bind(socket->pcb, IP_ADDR_ANY, port) != ERR_OK) {
+        }
+        err_t error = udp_bind(socket->pcb, IP_ADDR_ANY, port);
+        if (error != ERR_OK) {
+            Con_Printf("UDP bind port %d: %d\n", port, (int)error);
             udp_remove(socket->pcb);
             socket->pcb = NULL;
             return -1;
@@ -102,6 +107,7 @@ UDP_OpenSocket(int port)
         udp_recv(socket->pcb, Receive, socket);
         return i;
     }
+    Con_Printf("UDP socket table full, port %d\n", port);
     return -1;
 }
 
@@ -162,18 +168,14 @@ UDP_Init(void)
     return control_socket;
 }
 
-void
-UDP_Listen(qboolean enabled)
+qboolean UDP_AdoptListener (int socket)
 {
-    if (enabled && accept_socket < 0) {
-        accept_socket = UDP_OpenSocket(net_hostport);
-        if (accept_socket < 0)
-            Con_Printf("Could not open UDP port %d.\n", net_hostport);
-    }
-    if (!enabled && accept_socket >= 0) {
-        UDP_CloseSocket(accept_socket);
-        accept_socket = -1;
-    }
+	return NET_AdoptListener (&accept_socket, socket);
+}
+
+void UDP_Listen (qboolean state)
+{
+    NET_SetListener (&accept_socket, state, UDP_OpenSocket, UDP_CloseSocket, "UDP");
 }
 
 void

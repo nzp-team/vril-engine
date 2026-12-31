@@ -25,6 +25,7 @@
 #endif
 
 #include "../../nzportable_def.h"
+#include "../../net_listener.h"
 #include "net_udp.h"
 
 #if !defined(_WIN32)
@@ -36,6 +37,7 @@
 int closesocket(int socket);
 #endif
 
+#include <errno.h>
 #include <sys/fcntl.h>
 #include <unistd.h>
 
@@ -43,7 +45,7 @@ extern cvar_t hostname;
 
 static int net_acceptsocket = -1;
 static int net_controlsocket;
-static int net_broadcastsocket = 0;
+static int net_broadcastsocket = -1;
 static struct qsockaddr broadcastaddr;
 
 static uint32_t myAddr;
@@ -145,24 +147,14 @@ UDP_Shutdown(void)
     netDeinitialize();
 }
 
-void
-UDP_Listen(qboolean state)
+qboolean UDP_AdoptListener(int socket)
 {
-    if (state) {
-        if (net_acceptsocket != -1)
-            return;
+    return NET_AdoptListener (&net_acceptsocket, socket);
+}
 
-        if ((net_acceptsocket = UDP_OpenSocket(net_hostport)) == -1)
-            Sys_Error("Unable to open accept socket\n");
-
-        return;
-    }
-
-    if (net_acceptsocket == -1)
-        return;
-
-    UDP_CloseSocket(net_acceptsocket);
-    net_acceptsocket = -1;
+void UDP_Listen (qboolean state)
+{
+    NET_SetListener (&net_acceptsocket, state, UDP_OpenSocket, UDP_CloseSocket, "UDP");
 }
 
 int
@@ -171,8 +163,11 @@ UDP_OpenSocket(int port)
     int newsocket;
     struct sockaddr_in address = { 0 };
 
-    if ((newsocket = socket(AF_INET, SOCK_DGRAM, 0)) == -1)
+    const char *operation = "nonblocking";
+    if ((newsocket = socket(AF_INET, SOCK_DGRAM, 0)) == -1) {
+        Con_Printf("UDP socket port %d: %d\n", port, errno);
         return -1;
+    }
 
     #if defined(_WIN32)
     u_long mode = 1;
@@ -193,13 +188,15 @@ UDP_OpenSocket(int port)
     address.sin_addr.s_addr = htonl(INADDR_ANY);
     address.sin_port        = htons(port);
 
+    operation = "bind";
     if (bind(newsocket, (void *) &address, sizeof(address)) == -1)
         goto ErrorReturn;
 
     return newsocket;
 
 ErrorReturn:
-    closesocket(newsocket);
+    Con_Printf("UDP %s port %d: %d\n", operation, port, errno);
+    UDP_CloseSocket(newsocket);
     return -1;
 }
 
@@ -207,9 +204,12 @@ int
 UDP_CloseSocket(int socket)
 {
     if (socket == net_broadcastsocket)
-        net_broadcastsocket = 0;
+        net_broadcastsocket = -1;
 
-    return closesocket(socket);
+    int result = closesocket(socket);
+    if (result < 0)
+        Con_Printf("UDP close %d: %d\n", socket, errno);
+    return result;
 }
 
 static int
@@ -329,8 +329,6 @@ UDP_Broadcast(int socket, byte * buf, int len)
     int ret;
 
     if (socket != net_broadcastsocket) {
-        if (net_broadcastsocket != 0)
-            Sys_Error("Attempted to use multiple broadcasts sockets\n");
 
         ret = UDP_MakeSocketBroadcastCapable(socket);
 

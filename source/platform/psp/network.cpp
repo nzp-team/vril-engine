@@ -92,7 +92,8 @@ net_landriver_t	net_landrivers[MAX_NET_DRIVERS] =
 		infrastructure::get_addr_from_name,
 		infrastructure::addr_compare,
 		infrastructure::get_socket_port,
-		infrastructure::set_socket_port
+		infrastructure::set_socket_port,
+		infrastructure::adopt_listener
 	},
 	{
 		"Adhoc",
@@ -115,7 +116,8 @@ net_landriver_t	net_landrivers[MAX_NET_DRIVERS] =
 		adhoc::get_addr_from_name,
 		adhoc::addr_compare,
 		adhoc::get_socket_port,
-		adhoc::set_socket_port
+		adhoc::set_socket_port,
+		adhoc::adopt_listener
 	}
 };
 

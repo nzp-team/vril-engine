@@ -20,6 +20,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 // net_main.c
 
 #include "../../nzportable_def.h"
+#include "../../net_connect.h"
 #include "../../net_vcr.h"
 
 qsocket_t	*net_activeSockets = NULL;
@@ -420,14 +421,9 @@ qsocket_t *NET_Connect (char *host)
 			}
 
 JustDoIt:
-	for (net_driverlevel=0 ; net_driverlevel<numdrivers; net_driverlevel++)
-	{
-		if (net_drivers[net_driverlevel].initialized == false)
-			continue;
-		ret = dfunc.Connect (host);
-		if (ret)
-			return ret;
-	}
+	ret = NET_ConnectDrivers (host, numdrivers);
+	if (ret)
+		return ret;
 
 	if (host)
 	{

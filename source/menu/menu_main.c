@@ -42,7 +42,6 @@ void Menu_Main_Set (void)
 	loadingScreen = 0;
 	loadscreeninit = false;
 
-	Menu_LoadPics();
 	Menu_ResetMenuButtons();
 	Menu_SetSound(MENU_SND_ENTER);
 	if (key_dest != key_menu) {
@@ -87,6 +86,10 @@ static void Menu_CoopState (int state)
 
 static void Menu_Cooperative_Set (void)
 {
+#ifdef NET_ASYNC_INFRASTRUCTURE
+	UDP_CancelInfrastructure ();
+#endif
+	coop_network_pending = COOP_NETWORK_IDLE;
 	Menu_CoopState (m_cooperative);
 }
 
@@ -256,7 +259,10 @@ static void Menu_CoopDrawName (void)
 void Menu_CoopNetwork_Set (void)
 {
 	NET_RoomClose ();
-#ifdef __3DS__
+#ifdef NET_ASYNC_INFRASTRUCTURE
+	UDP_CancelInfrastructure ();
+#endif
+#ifdef NET_ADHOC_BEACONS
 	NET_AdhocLeave ();
 #endif
 	coop_network_pending = COOP_NETWORK_IDLE;
@@ -264,7 +270,7 @@ void Menu_CoopNetwork_Set (void)
 	Menu_CoopState (m_adhoc);
 }
 
-#if defined(PSP) || defined(__PSP2__) || defined(__3DS__)
+#ifdef NET_SUPPORTS_ADHOC
 static void Menu_CoopAdhoc (void)
 {
 	if (coop_edit_name)
@@ -292,7 +298,7 @@ void Menu_CoopHostCommands (void)
 	Cbuf_AddText ("maxplayers 8\nlisten 1\n");
 }
 
-#if defined(PSP) || defined(__PSP2__)
+#ifdef NET_ADHOC_RECONNECT_ON_SCAN
 static void Menu_CoopReconnectSearch (void)
 {
 	int status = NET_SetAdhoc (true, false);
@@ -320,18 +326,18 @@ static void Menu_CoopRefresh (void)
 	coop_room_offset = 0;
 	coop_network_error = NULL;
 	Menu_ResetMenuButtons ();
-#ifdef __3DS__
+#ifdef NET_ADHOC_BEACONS
 	if (coop_adhoc)
 	{
 		if (!NET_AdhocScan ())
-			coop_network_error = "Local wireless scan failed.";
+			coop_network_error = NET_AdhocError ("Local wireless scan failed.");
 		return;
 	}
 #endif
 	if (NET_RoomSearch ())
 		return;
 
-#if defined(PSP) || defined(__PSP2__)
+#ifdef NET_ADHOC_RECONNECT_ON_SCAN
 	if (coop_adhoc)
 	{
 		Menu_CoopReconnectSearch ();
@@ -343,13 +349,17 @@ static void Menu_CoopRefresh (void)
 
 static void Menu_CoopPrepare (qboolean hosting)
 {
-#if defined(PSP) || defined(__PSP2__) || defined(__3DS__)
+#ifdef NET_SUPPORTS_ADHOC
 	int status = NET_SetAdhoc (coop_adhoc, hosting);
 
 	if (status <= 0)
 	{
 		coop_network_pending = status == 0 ? (hosting ? COOP_NETWORK_HOST : COOP_NETWORK_BROWSE) : COOP_NETWORK_IDLE;
 		coop_network_error = status == 0 ? "Connecting wireless..." : "Could not start wireless.";
+#ifdef NET_ASYNC_INFRASTRUCTURE
+		if (status < 0)
+			coop_network_error = coop_adhoc ? NET_AdhocError (coop_network_error) : UDP_InfrastructureError (coop_network_error);
+#endif
 		return;
 	}
 #endif
@@ -395,10 +405,10 @@ static void Menu_CoopJoin (void)
 	if (room >= hostCacheCount || Menu_CoopRoomFull (&hostcache[room]))
 		return;
 
-#ifdef __3DS__
+#ifdef NET_ADHOC_BEACONS
 	if (coop_adhoc && !NET_AdhocJoin (room))
 	{
-		coop_network_error = "Could not join the wireless group.";
+		coop_network_error = NET_AdhocError ("Could not join the wireless group.");
 		return;
 	}
 #endif
@@ -447,7 +457,7 @@ void Menu_Cooperative_Draw (void)
 
 	Menu_DrawButton (1, button++, "PLAYER NAME", coop_edit_name ? "Enter to save. Escape to cancel." : "Edit the name shown in-game.", Menu_CoopEditName);
 	Menu_CoopDrawName ();
-#if defined(PSP) || defined(__PSP2__) || defined(__3DS__)
+#ifdef NET_SUPPORTS_ADHOC
 	Menu_DrawButton (2, button++, "AD-HOC", "Play over local wireless.", Menu_CoopAdhoc);
 #endif
 	Menu_DrawButton (button + 1, button, "WI-FI LAN", "Play on the same network.", Menu_CoopLAN);
@@ -473,7 +483,7 @@ void Menu_CoopNetwork_Draw (void)
 	Menu_DrawMapPanel ();
 
 	Menu_DrawButton (1, 0, "HOST GAME", coop_network_error ? coop_network_error : "Choose a map and game settings.", Menu_CoopHost);
-	Menu_DrawButton (2, 1, "JOIN GAME", "Find games on the network.", Menu_CoopBrowse);
+	Menu_DrawButton (2, 1, "JOIN GAME", coop_network_error ? coop_network_error : "Find games on the network.", Menu_CoopBrowse);
 	Menu_DrawButton (-1, 2, "BACK", "Return to Cooperative.", Menu_Cooperative_Set);
 }
 
@@ -502,12 +512,14 @@ void Menu_CoopJoin_Draw (void)
 	hostcache_t *room;
 	int row, y;
 	size_t length;
+	char *error;
 
-#if defined(PSP) || defined(__PSP2__)
+#ifdef NET_ADHOC_RECONNECT_ON_SCAN
 	if (coop_network_pending == COOP_NETWORK_REFRESH)
 		Menu_CoopReconnectSearch ();
 #endif
 
+	error = coop_network_error ? coop_network_error : NET_RoomError ();
 	Menu_DrawCustomBackground (true);
 	Menu_DrawTitle ("JOIN GAME", MENU_COLOR_WHITE);
 	Menu_DrawMapPanel ();
@@ -546,10 +558,10 @@ void Menu_CoopJoin_Draw (void)
 	if (coop_network_pending == COOP_NETWORK_REFRESH)
 		Menu_DrawGreyButton (1, "RECONNECTING");
 	else if (!hostCacheCount)
-		Menu_DrawGreyButton (1, NET_RoomSearching () ? "SEARCHING" : "NO GAMES FOUND");
+		Menu_DrawGreyButton (1, NET_RoomSearching () ? "SEARCHING" : error ? error : "NO GAMES FOUND");
 	if (hostCacheCount > COOP_ROOMS_PER_PAGE)
 		Menu_DrawButton (-3, button++, coop_room_offset + COOP_ROOMS_PER_PAGE < hostCacheCount ? "NEXT PAGE" : "FIRST PAGE", "", Menu_CoopNextRooms);
-	Menu_DrawButton (-2, button++, "REFRESH", coop_network_error ? coop_network_error : "Search for games again.", Menu_CoopRefresh);
+	Menu_DrawButton (-2, button++, "REFRESH", error ? error : "Search for games again.", Menu_CoopRefresh);
 	Menu_DrawButton (-1, button++, "BACK", "Return to Host Game and Join Game.", Menu_CoopNetwork_Set);
 }
 

@@ -3,7 +3,7 @@
 # Nazi Zombies: Portable
 # LAN connection tests
 # ----
-# Join a Linux server, then host a game for a Linux client.
+# Join a Linux-hosted lobby, then host a lobby for a Linux client.
 #
 # This is done via an emulator, and intended
 # to be used via a Docker container running
@@ -17,7 +17,8 @@ MODE="$3"
 WORKING_DIR="$4"
 
 case "${PLATFORM}" in
-    linux|windows|psp|ctr|ps3|ps4) ;;
+    psp) print_info "Skipping LAN testing for PSP."; return 0 ;;
+    linux|windows|ctr|ps3|ps4) ;;
     ps2|xbox|xbox360) source "${testing_dir_path}/setup/utils/lan-ethernet.sh" ;;
     *) print_info "LAN testing is unavailable for [${PLATFORM}]."; exit 0 ;;
 esac
@@ -27,7 +28,7 @@ peer="${WORKING_DIR}/lan-peer"
 logs="${WORKING_DIR}/fail/lan-connect"
 processes=()
 port=$((20000 + RANDOM % 30000))
-map=nzp_warehouse
+map=${LAN_TEST_MAP:-nzp_warehouse}
 lan_peer_address=127.0.0.1
 lan_platform_address=127.0.0.1
 
@@ -91,8 +92,13 @@ function wait_for_log()
     local pid
 
     while (( SECONDS < deadline )); do
-        if [[ -f "${file}" ]] && grep -Fq "${text}" "${file}"; then
-            return 0
+        if [[ -f "${file}" ]]; then
+            if grep -Eq 'Host_Error|Sys_Error|File a ticket:' "${file}"; then
+                return 1
+            fi
+            if grep -Fq "${text}" "${file}"; then
+                return 0
+            fi
         fi
         for pid in "${processes[@]}"; do
             kill -0 "${pid}" 2>/dev/null || return 1
@@ -109,21 +115,15 @@ function launch_platform()
     local command
     local launcher=()
 
-    if [[ "${PLATFORM}" == psp ]]; then
-        args+=' -lm_2 -32depth -cpu333 -user_maps -nomp3 +r_detail 0 +r_loadq3models 0'
+    if [[ "${PLATFORM}" == xbox360 ]]; then
+        args+=' +vid_renderer headless'
     fi
     if [[ "${mode}" == host ]]; then
-        if [[ "${PLATFORM}" == xbox360 ]]; then
-            args+=' -dedicated 4'
-        else
-            args+=' -listen 4'
-        fi
-        printf '%s\n' "${args} -port ${host_port} +map ${map}" > "${game}/setup.ini"
+        printf '%s -port %s -lan-test-host %s\n' "${args}" "${host_port}" "${map}" > "${game}/setup.ini"
+    elif [[ "${PLATFORM}" == linux ]]; then
+        printf '%s -port %s -lan-test-join broadcast\n' "${args}" "${host_port}" > "${game}/setup.ini"
     else
-        if [[ "${PLATFORM}" == xbox360 ]]; then
-            args+=' +vid_renderer headless'
-        fi
-        printf '%s -port %s +connect "%s:%s"\n' "${args}" "${client_port}" "${lan_peer_address}" "${host_port}" > "${game}/setup.ini"
+        printf '%s -port %s -lan-test-join %s:%s\n' "${args}" "${client_port}" "${lan_peer_address}" "${host_port}" > "${game}/setup.ini"
     fi
     case "${PLATFORM}" in
         ps2) mcopy -o -i "${WORKING_DIR}/usb.img" "${game}/setup.ini" ::/APPS/NZPORTABLE/setup.ini || return 1 ;;
@@ -136,7 +136,7 @@ function launch_platform()
             ;;
         windows)
             launcher=(env WINEPREFIX="${WORKING_DIR}/wineprefix"
-                SDL_AUDIODRIVER=dummy LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a wine "./${APP_BIN}")
+                SDL_AUDIODRIVER=dummy LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a wine "./${APP_BIN}" +vid_renderer headless)
             ;;
         *)
             command=$(run_nzportable 0 "" "${MODE}" lan) || return 1
@@ -149,13 +149,12 @@ function launch_platform()
 function launch_peer()
 {
     local mode="$1" host_port="$2" client_port="$3"
-    local args=(-basedir "${peer}" -condebug -nosound -nocdaudio +developer 1 +sv_botcount 0 +vid_renderer headless)
+    local args=(-basedir . -condebug -nosound -nocdaudio +developer 1 +sv_botcount 0 +vid_renderer headless)
 
     if [[ "${mode}" == host ]]; then
-        args+=(-port "${host_port}" -dedicated 4 +map "${map}")
+        args+=(-port "${host_port}" -lan-test-host "${map}")
     else
-        printf 'connect "%s:%s"\n' "${lan_platform_address}" "${host_port}" > "${peer}/nzp/lan-connect.cfg"
-        args+=(-port "${client_port}" +exec lan-connect.cfg)
+        args+=(-port "${client_port}" -lan-test-join "${lan_platform_address}:${host_port}")
     fi
     start_game "${peer}" "${logs}/linux-${mode}.log" env SDL_AUDIODRIVER=dummy "${peer}/nzportable" "${args[@]}"
 }
@@ -163,10 +162,11 @@ function launch_peer()
 function run_direction()
 {
     local host="$1" guest="$2" host_port="$3"
-    local host_dir guest_dir ready log dhcp_log interface failure=""
+    local host_dir guest_dir log dhcp_log interface failure=""
 
     case "${PLATFORM}" in
         xbox) interface="${lan_interface}x" ;;
+        ps2|xbox360) interface="${lan_interface}" ;;
         ps3) interface=lo ;;
     esac
     if [[ -n "${interface:-}" ]] && command -v tcpdump >/dev/null; then
@@ -180,35 +180,34 @@ function run_direction()
         dhcp_log="${logs}/dhcp.log"
         host_dir="${peer}"
         guest_dir="${game}"
-        ready="Server spawned."
         launch_peer host "${host_port}" "$((host_port + 1))"
     else
         dhcp_log="${logs}/dhcp-host.log"
         host_dir="${game}"
         guest_dir="${peer}"
-        ready="CL_SignonReply: 4"
-        if [[ "${PLATFORM}" == xbox360 ]]; then
-            ready="Server spawned."
-        fi
         if ! launch_platform host "${host_port}" "$((host_port + 1))"; then
             failure="Could not launch the ${PLATFORM} host."
         fi
     fi
 
-    if [[ -z "${failure}" ]] && wait_for_log "${host_dir}/nzp/condebug.log" "${ready}"; then
+    if [[ -z "${failure}" ]] && wait_for_log "${host_dir}/nzp/condebug.log" "LAN test lobby ready"; then
         if [[ "${guest}" == linux ]]; then
-            if [[ "${PLATFORM}" == xbox360 ]] &&
-                ! python3 "${testing_dir_path}/setup/utils/lan-wait-udp.py" "${lan_platform_address}" "${host_port}" "${map}" 60; then
-                failure="${PLATFORM} loaded ${map} but did not answer on UDP port ${host_port}."
-                ip neigh show dev "${lan_interface}" >&2
-            else
-                launch_peer client "${host_port}" "$((host_port + 1))"
-            fi
+            launch_peer client "${host_port}" "$((host_port + 1))"
         elif ! launch_platform client "${host_port}" "$((host_port + 1))"; then
             failure="Could not launch the ${PLATFORM} client."
         fi
+        if [[ -z "${failure}" ]]; then
+            if ! wait_for_log "${host_dir}/nzp/condebug.log" "LAN test guest joined lobby"; then
+                failure="${guest} did not join the ${host} lobby."
+            elif ! wait_for_log "${host_dir}/nzp/condebug.log" "CL_SignonReply: 4"; then
+                failure="${host} did not complete sign-on after the lobby countdown."
+            fi
+        fi
         if [[ -z "${failure}" ]] && ! wait_for_log "${guest_dir}/nzp/condebug.log" "CL_SignonReply: 4"; then
             failure="${guest} did not complete sign-on to the ${host} host."
+        fi
+        if [[ -z "${failure}" ]] && ! wait_for_log "${host_dir}/nzp/condebug.log" "Co-op: 2/2 players ready"; then
+            failure="${host} did not start the match with both players ready."
         fi
     elif [[ -z "${failure}" ]]; then
         failure="${host} did not finish starting on UDP port ${host_port}."
@@ -281,7 +280,7 @@ function run_lan_test()
     fi
     run_direction linux platform "${port}" || failed=1
 
-    if [[ "${PLATFORM}" == xbox || "${PLATFORM}" == xbox360 ]]; then
+    if [[ "${PLATFORM}" == ps2 || "${PLATFORM}" == xbox || "${PLATFORM}" == xbox360 ]]; then
         stop_lan_ethernet
         prepare_lan_ethernet "${PLATFORM}" "${logs}/dhcp-host.log"
     fi

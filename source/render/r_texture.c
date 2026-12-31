@@ -28,6 +28,7 @@ cvar_t hyena_lightmap_16bit = { "hyena_lightmap_16bit", "1", true };
 
 hyena_texture_t * hyena_textures;
 static int hyena_texture_capacity;
+static unsigned int hyena_texture_generation;
 static int hyena_texture_limit = HYENA_MAX_TEXTURES;
 static qboolean hyena_override_filters;
 cvar_t gl_max_size   = { "gl_max_size", "1024" };
@@ -40,6 +41,13 @@ Hyena_ResetTextureRegistry(void)
 {
     if (hyena_textures)
         memset(hyena_textures, 0, hyena_texture_capacity * sizeof(*hyena_textures));
+    ++hyena_texture_generation;
+}
+
+unsigned int
+Hyena_TextureGeneration(void)
+{
+    return hyena_texture_generation;
 }
 
 int
@@ -169,6 +177,7 @@ Hyena_DestroyTextures(void)
 
     for (i = 0; i < hyena_texture_capacity; ++i)
         Hyena_DestroyTexture(i);
+    ++hyena_texture_generation;
 }
 
 void

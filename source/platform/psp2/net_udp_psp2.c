@@ -20,6 +20,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 // net_udp.c
 
 #include "../../nzportable_def.h"
+#include "../../net_listener.h"
 #include "net_udp.h"
 
 #include <sys/types.h>
@@ -177,7 +178,7 @@ static struct hostent *gethostbyname(const char *name)
 
 static int net_acceptsocket = -1;		// socket for fielding new connections
 static int net_controlsocket;
-static int net_broadcastsocket = 0;
+static int net_broadcastsocket = -1;
 static struct qsockaddr broadcastaddr;
 
 static unsigned long myAddr;
@@ -268,7 +269,6 @@ void UDP_Shutdown (void)
 	UDP_CloseSocket (net_controlsocket);
 	net_controlsocket = -1;
 	tcpipAvailable = false;
-	UDP_CloseSocket (net_controlsocket);
 	//sceNetCtlTerm();
 	//sceNetTerm();
 	//free(net_memory);
@@ -276,23 +276,14 @@ void UDP_Shutdown (void)
 
 //=============================================================================
 
+qboolean UDP_AdoptListener(int socket)
+{
+	return NET_AdoptListener (&net_acceptsocket, socket);
+}
+
 void UDP_Listen (qboolean state)
 {
-	// enable listening
-	if (state)
-	{
-		if (net_acceptsocket != -1)
-			return;
-		if ((net_acceptsocket = UDP_OpenSocket (net_hostport)) == -1)
-			Sys_Error ("UDP_Listen: Unable to open accept socket\n");
-		return;
-	}
-
-	// disable listening
-	if (net_acceptsocket == -1)
-		return;
-	UDP_CloseSocket (net_acceptsocket);
-	net_acceptsocket = -1;
+	NET_SetListener (&net_acceptsocket, state, UDP_OpenSocket, UDP_CloseSocket, "UDP");
 }
 
 //=============================================================================
@@ -303,23 +294,31 @@ int UDP_OpenSocket (int port)
 	struct sockaddr_in address;
 	uint32_t _true = true;
 
-	if ((newsocket = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)) < 0)
+	int result;
+	const char *operation = "nonblocking";
+	if ((newsocket = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)) < 0) {
+		Con_Printf ("UDP socket port %d: %d\n", port, newsocket);
 		return -1;
+	}
 
-	if (setsockopt(newsocket, SOL_SOCKET, SO_NBIO, &_true, sizeof(_true)) < 0)
+	result = setsockopt(newsocket, SOL_SOCKET, SO_NBIO, &_true, sizeof(_true));
+	if (result < 0)
 		goto ErrorReturn;
 
 	memset(&address, 0, sizeof(struct sockaddr_in)); // JPG 1.05 - fix by JDC
 	address.sin_family = AF_INET;
 	address.sin_addr.s_addr = INADDR_ANY;
 	address.sin_port = sceNetHtons(port);
-	if (bind(newsocket, (struct sockaddr *)&address, sizeof(address)) < 0)
+	operation = "bind";
+	result = bind(newsocket, (struct sockaddr *)&address, sizeof(address));
+	if (result < 0)
 		goto ErrorReturn;
 
 	return newsocket;
 
 ErrorReturn:
-	close(newsocket);
+	Con_Printf ("UDP %s port %d: %d\n", operation, port, result);
+	UDP_CloseSocket (newsocket);
 	return -1;
 }
 
@@ -328,8 +327,11 @@ ErrorReturn:
 int UDP_CloseSocket (int socket)
 {
 	if (socket == net_broadcastsocket)
-		net_broadcastsocket = 0;
-	return close(socket);
+		net_broadcastsocket = -1;
+	int result = close(socket);
+	if (result < 0)
+	    Con_Printf("UDP close %d: %d\n", socket, result);
+	return result;
 }
 
 
@@ -448,8 +450,6 @@ int UDP_Broadcast (int socket, byte *buf, int len)
 
 	if (socket != net_broadcastsocket)
 	{
-		if (net_broadcastsocket != 0)
-			Sys_Error("Attempted to use multiple broadcasts sockets\n");
 		ret = UDP_MakeSocketBroadcastCapable (socket);
 		if (ret == -1)
 		{

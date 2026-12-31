@@ -20,6 +20,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 // net_udp.h
 
 int  UDP_Init (void);
+qboolean UDP_AdoptListener(int socket);
 void UDP_Shutdown (void);
 void UDP_Listen (qboolean state);
 int  UDP_OpenSocket (int port);

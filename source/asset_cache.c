@@ -20,6 +20,8 @@
 #include "asset_cache.h"
 #include <limits.h>
 
+#ifndef DISABLE_ASSET_CACHE
+
 #define CACHE_HEADER_SIZE 180
 #define CACHE_NAME_SIZE   128
 #define CACHE_ENTRY_LIMIT (16u * 1024u * 1024u)
@@ -1335,3 +1337,4 @@ AssetCache_Init(void)
     Cache_ReadConfiguration();
     initialized = true;
 }
+#endif

@@ -86,7 +86,8 @@ net_landriver_t	net_landrivers[MAX_NET_DRIVERS] =
 	UDP_GetAddrFromName,
 	UDP_AddrCompare,
 	UDP_GetSocketPort,
-	UDP_SetSocketPort
+	UDP_SetSocketPort,
+	UDP_AdoptListener
 	}
 };
 

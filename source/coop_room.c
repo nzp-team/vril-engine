@@ -23,13 +23,18 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #ifdef MENU_COOPERATIVE
 #include "coop_room.h"
 #include "net_adhoc.h"
+#if defined(NET_ASYNC_INFRASTRUCTURE) || defined(NET_BROADCAST_FALLBACK)
+#include "net_udp_platform.h"
+#endif
 
 typedef enum
 {
 	ROOM_CLOSED,
 	ROOM_HOST,
 	ROOM_SEARCH,
+	ROOM_BROWSING,
 	ROOM_GUEST,
+	ROOM_CONNECTING,
 	ROOM_PREPARING,
 	ROOM_STARTING
 } room_state_t;
@@ -51,7 +56,7 @@ typedef struct
 	byte signature[4];
 	byte kind;
 	byte token[4];
-	char title[sizeof(hostcache[0].name)];
+	char title[sizeof(((coop_room_listing_t *)0)->name)];
 	coop_room_info_t info;
 } room_packet_t;
 
@@ -91,19 +96,25 @@ static const double room_loading_timeout = 180;
 static room_packet_t room;
 static room_peer_t peers[MAX_SQUAD_PLAYERS];
 static struct qsockaddr room_host;
+static struct qsockaddr room_search_address;
+static qboolean room_search_directed;
+static qboolean room_search_sent;
 static room_state_t room_state;
 static net_landriver_t *room_driver;
 static int room_socket = -1;
+static qboolean room_owns_socket;
 static int room_expected;
 static qboolean room_connected;
 static coop_room_info_t room_sent;
 static double room_send_at;
 static double room_deadline;
 static double room_start_deadline;
+static qboolean room_host_ready;
 static double room_countdown_end;
 static qboolean room_guest_loading;
 static qboolean room_has_roster;
 static char *room_error;
+static char room_socket_error[80];
 
 byte NET_RoomLocalPlatform (void)
 {
@@ -166,7 +177,7 @@ static void Room_CopyName (char *dest, size_t size, const char *name)
 	dest[i] = 0;
 }
 
-static void Room_Send (room_message_t kind, struct qsockaddr *address)
+static int Room_Send (room_message_t kind, struct qsockaddr *address)
 {
 	size_t size = sizeof(room);
 
@@ -175,9 +186,8 @@ static void Room_Send (room_message_t kind, struct qsockaddr *address)
 		size = offsetof(room_packet_t, title);
 
 	if (address)
-		room_driver->Write (room_socket, (byte *)&room, size, address);
-	else
-		room_driver->Broadcast (room_socket, (byte *)&room, size);
+		return room_driver->Write (room_socket, (byte *)&room, size, address);
+	return room_driver->Broadcast (room_socket, (byte *)&room, size);
 }
 
 static void Room_MapTitle (const char *map, char *title, size_t size)
@@ -280,12 +290,41 @@ static void Room_SendOffer (net_landriver_t *driver, int socket, struct qsockadd
 	driver->Write (socket, (byte *)&offer, sizeof(offer), address);
 }
 
-qboolean NET_RoomAnswerQuery (net_landriver_t *driver, int socket, const byte *data, int size, struct qsockaddr *address)
+static qboolean Room_AnswerQuery (net_landriver_t *driver, int socket, const byte *data, int size, struct qsockaddr *address)
 {
 	if (size != offsetof(room_packet_t, title) || memcmp(data, room_signature, sizeof(room_signature)) || data[sizeof(room_signature)] != ROOM_QUERY)
 		return false;
 
 	Room_SendOffer (driver, socket, address);
+	return true;
+}
+
+static void Room_RemoveLoadingPeer (const byte *token, struct qsockaddr *address)
+{
+	if (memcmp (room.token, token, sizeof(room.token)))
+		return;
+
+	for (int row = 1; row < MAX_SQUAD_PLAYERS; row++)
+	{
+		if (room.info.players[row][0] && !room_driver->AddrCompare (&peers[row].address, address))
+		{
+			room.info.players[row][0] = 0;
+			room_expected = MAX(1, room_expected - 1);
+			break;
+		}
+	}
+}
+
+qboolean NET_RoomHandleListenerPacket (net_landriver_t *driver, int socket, const byte *data, int size, struct qsockaddr *address)
+{
+	if (size < (int)offsetof(room_packet_t, title) ||
+		memcmp (data, room_signature, sizeof(room_signature)))
+		return false;
+
+	if (!Room_AnswerQuery (driver, socket, data, size, address) &&
+		room_state == ROOM_STARTING && room_driver == driver && room_socket == socket &&
+		data[offsetof(room_packet_t, kind)] == ROOM_LEAVE)
+		Room_RemoveLoadingPeer (data + offsetof(room_packet_t, token), address);
 	return true;
 }
 
@@ -305,21 +344,25 @@ static void Room_Close (qboolean notify)
 {
 	if (room_socket >= 0)
 	{
-#ifdef __3DS__
+#ifdef NET_ADHOC_BEACONS
 		if (room_state == ROOM_HOST || room_state == ROOM_PREPARING)
 			NET_AdhocUnpublish ();
 #endif
 		if (notify && room_state == ROOM_GUEST)
 			Room_Send (ROOM_LEAVE, &room_host);
-		room_driver->CloseSocket (room_socket);
+		if (room_owns_socket)
+			room_driver->CloseSocket (room_socket);
 	}
 	room_socket = -1;
+	room_owns_socket = false;
 	room_driver = NULL;
 	room_state = ROOM_CLOSED;
+	room_search_directed = false;
 	room_expected = 0;
 	room_connected = false;
 	memset (&room_sent, 0, sizeof(room_sent));
 	room_start_deadline = 0;
+	room_host_ready = false;
 	room_countdown_end = 0;
 	room_guest_loading = false;
 	room_has_roster = false;
@@ -346,11 +389,23 @@ static qboolean Room_OpenSocket (int port)
 		if (port)
 			room_driver->Listen (false);
 		room_socket = room_driver->OpenSocket (port);
+		room_owns_socket = room_socket >= 0;
 		if (room_socket >= 0)
 			return true;
 	}
 
-	room_error = "Could not open the lobby socket.";
+	if (!room_driver)
+		snprintf (room_socket_error, sizeof(room_socket_error), "No active LAN driver (%d checked)", net_numlandrivers);
+	else
+		snprintf (room_socket_error, sizeof(room_socket_error), "%s: cannot open port %d", room_driver->name, port);
+	room_error = room_socket_error;
+#ifdef NET_ADHOC_BEACONS
+	if (room_driver == &net_landrivers[1])
+		room_error = NET_AdhocError (room_error);
+	else if (room_driver == &net_landrivers[0])
+		room_error = UDP_LastOpenError (room_error);
+#endif
+	Con_Printf ("%s\n", room_error);
 	return false;
 }
 
@@ -373,7 +428,7 @@ qboolean NET_RoomOpen (void)
 	return true;
 }
 
-qboolean NET_RoomSearch (void)
+static qboolean Room_Search (const struct qsockaddr *address)
 {
 	NET_RoomClose ();
 	hostCacheCount = 0;
@@ -382,19 +437,36 @@ qboolean NET_RoomSearch (void)
 
 	memcpy (room.signature, room_signature, sizeof(room.signature));
 	room_state = ROOM_SEARCH;
+	room_search_directed = address != NULL;
+	room_search_sent = false;
+	if (address)
+		room_search_address = *address;
 	room_send_at = 0;
-	room_deadline = Sys_FloatTime () + 2;
+	room_deadline = Sys_FloatTime () + (room_search_directed ? 12 : 2);
 	return true;
+}
+
+qboolean NET_RoomSearch (void)
+{
+	return Room_Search (NULL);
 }
 
 qboolean NET_RoomJoin (const hostcache_t *entry)
 {
 	struct qsockaddr address = entry->addr;
 
-	NET_RoomClose ();
-	if (!Room_OpenSocket (0))
-		return false;
+	// Keep the discovery socket for the lobby.
+	if ((room_state != ROOM_SEARCH && room_state != ROOM_BROWSING) ||
+		room_socket < 0 || entry->ldriver < 0 || entry->ldriver >= net_numlandrivers ||
+		room_driver != &net_landrivers[entry->ldriver] || !room_driver->initialized)
+	{
+		NET_RoomClose ();
+		if (!Room_OpenSocket (0))
+			return false;
+	}
 
+	room_search_directed = false;
+	room_error = NULL;
 	room_host = address;
 	memcpy (room.signature, room_signature, sizeof(room.signature));
 	Room_CopyName (room.info.players[0], sizeof(room.info.players[0]), cl_name.string);
@@ -572,8 +644,9 @@ static void Room_BeginLoading (double now)
 	if (room_connected)
 		Room_SendConnected (true);
 	room_start_deadline = now + room_loading_timeout;
+	room_host_ready = false;
 	room_send_at = 0;
-#ifdef __3DS__
+#ifdef NET_ADHOC_BEACONS
 	NET_AdhocUnpublish ();
 #endif
 	Room_ShowLoading ();
@@ -584,6 +657,8 @@ static void Room_LaunchFailed (char *error)
 	if (room_socket >= 0 && (room_state == ROOM_PREPARING || room_state == ROOM_STARTING))
 		Room_SendToGuests (ROOM_ABORT);
 
+	if (room_state == ROOM_STARTING && !room_connected && room_driver)
+		room_driver->Listen (false);
 	Room_Close (false);
 	if (sv.active || cls.state == ca_connected)
 		CL_Disconnect_f ();
@@ -592,8 +667,6 @@ static void Room_LaunchFailed (char *error)
 
 static void Room_LaunchServer (void)
 {
-	int socket;
-
 	if (room_connected)
 	{
 		room_state = ROOM_STARTING;
@@ -604,15 +677,13 @@ static void Room_LaunchServer (void)
 		return;
 	}
 
-	socket = room_driver->OpenSocket (0);
-	if (socket < 0)
+	// Transfer the lobby socket to the game listener.
+	if (!room_driver->AdoptListener || !room_driver->AdoptListener (room_socket))
 	{
-		Room_LaunchFailed ("Could not reserve the match handoff socket.");
+		Room_LaunchFailed ("Could not transfer the lobby socket.");
 		return;
 	}
-
-	room_driver->CloseSocket (room_socket);
-	room_socket = socket;
+	room_owns_socket = false;
 	room_state = ROOM_STARTING;
 	room_send_at = 0;
 	Menu_LoadMap (room.info.map);
@@ -637,7 +708,7 @@ qboolean NET_RoomSearching (void)
 
 qboolean NET_RoomWaiting (void)
 {
-	return room_state == ROOM_GUEST;
+	return room_state == ROOM_GUEST || room_state == ROOM_CONNECTING;
 }
 
 void NET_RoomSetMap (const char *map)
@@ -750,6 +821,8 @@ qboolean NET_RoomConnect (const hostcache_t *entry)
 	char address[sizeof(entry->cname)];
 
 	snprintf (address, sizeof(address), "%s", entry->cname);
+	if (room_state == ROOM_SEARCH || room_state == ROOM_BROWSING)
+		NET_RoomClose ();
 	return Room_ConnectAddress (address);
 }
 
@@ -794,20 +867,12 @@ static void Room_Read (double now)
 		for (row = 0; row < COOP_SETTING_COUNT; row++)
 			packet.info.settings[row][sizeof(packet.info.settings[row]) - 1] = 0;
 
-		if ((room_state == ROOM_PREPARING || room_state == ROOM_STARTING) && packet.kind == ROOM_LEAVE && !memcmp(room.token, packet.token, sizeof(room.token)))
-		{
-			for (row = 1; row < MAX_SQUAD_PLAYERS; row++)
-				if (room.info.players[row][0] && !room_driver->AddrCompare(&peers[row].address, &address))
-				{
-					room.info.players[row][0] = 0;
-					room_expected = MAX(1, room_expected - 1);
-					break;
-				}
-		}
+		if (room_state == ROOM_PREPARING && packet.kind == ROOM_LEAVE)
+			Room_RemoveLoadingPeer (packet.token, &address);
 		else if (room_state == ROOM_HOST)
 		{
 			if (packet.kind == ROOM_QUERY)
-				NET_RoomAnswerQuery (room_driver, room_socket, (byte *)&packet, size, &address);
+				Room_AnswerQuery (room_driver, room_socket, (byte *)&packet, size, &address);
 			else if (packet.kind == ROOM_JOIN || packet.kind == ROOM_LEAVE)
 				Room_UpdatePeer (&packet, &address, now);
 		}
@@ -833,12 +898,21 @@ static void Room_Read (double now)
 					if (!room_guest_loading)
 					{
 						room_guest_loading = true;
-						room_deadline = now + room_loading_timeout;
+					Con_Printf ("Co-op: host began loading at %.1fs\n", now);
 						room_send_at = 0;
 					}
+					room_deadline = now + room_loading_timeout;
 					Room_ShowLoading ();
 					if (packet.kind == ROOM_START)
-						Room_ConnectGame (now);
+					{
+					Con_Printf ("Co-op: host ready, connecting at %.1fs\n", now);
+						// Release the lobby socket before opening the gameplay socket.
+						room_driver->CloseSocket (room_socket);
+						room_socket = -1;
+						room_owns_socket = false;
+						room_state = ROOM_CONNECTING;
+						room_send_at = now;
+					}
 				}
 				else if (packet.kind == ROOM_ABORT)
 					Room_LaunchFailed ("The host could not start the match.");
@@ -847,25 +921,88 @@ static void Room_Read (double now)
 	}
 }
 
+static void Room_RunLANTest (void)
+{
+	static qboolean initialized, waiting_for_guest, waiting_for_offer;
+
+	if (!initialized)
+	{
+		int host = COM_CheckParm ("-lan-test-host");
+		int join = COM_CheckParm ("-lan-test-join");
+#ifdef NET_SUPPORTS_ADHOC
+		if (host || join)
+		{
+			int status = NET_SetAdhoc (false, host != 0);
+			if (!status)
+				return;
+			if (status < 0)
+				Sys_Error ("LAN test could not start infrastructure networking");
+		}
+#endif
+		initialized = true;
+
+		if (host)
+		{
+			if (host + 1 >= com_argc || !NET_RoomOpen ())
+				Sys_Error ("LAN test could not open lobby: %s", room_error ? room_error : "missing map");
+			NET_RoomSetMap (com_argv[host + 1]);
+			waiting_for_guest = true;
+			Con_Printf ("LAN test lobby ready\n");
+		}
+		else if (join)
+		{
+			struct qsockaddr address;
+			net_landriver_t *udp = &net_landrivers[0];
+			qboolean broadcast;
+
+			if (join + 1 >= com_argc || !udp->initialized)
+				Sys_Error ("LAN test requires a discovery target and an initialized UDP driver");
+			broadcast = !strcmp (com_argv[join + 1], "broadcast");
+			if ((!broadcast && udp->GetAddrFromName (com_argv[join + 1], &address) < 0) ||
+				!Room_Search (broadcast ? NULL : &address))
+				Sys_Error ("LAN test could not search for lobby: %s", room_error ? room_error : "invalid address or unavailable UDP");
+			waiting_for_offer = true;
+		}
+	}
+
+	if (waiting_for_offer)
+	{
+		if (room_state == ROOM_BROWSING && hostCacheCount)
+		{
+			if (!NET_RoomJoin (&hostcache[0]))
+				Sys_Error ("LAN test could not join discovered lobby: %s", room_error);
+			waiting_for_offer = false;
+		}
+		else if (room_state == ROOM_CLOSED)
+			Sys_Error ("%s", room_error ? room_error : "LAN test received no lobby offer");
+	}
+
+	if (waiting_for_guest && room_state == ROOM_HOST && Room_PlayerCount () > 1)
+	{
+		if (!NET_RoomStart ())
+			Sys_Error ("LAN test could not start countdown");
+		waiting_for_guest = false;
+		Con_Printf ("LAN test guest joined lobby\n");
+	}
+}
+
 void NET_RoomPoll (void)
 {
 	double now = Sys_FloatTime ();
 	int i, ready = 0;
 	room_packet_t join;
-#ifdef __3DS__
+
+	Room_RunLANTest ();
+#ifdef NET_ADHOC_BEACONS
 	NET_AdhocPublish ();
 #endif
 
-	if (room_state == ROOM_CLOSED || (room_connected && room_state == ROOM_GUEST))
+	if (room_state == ROOM_CLOSED || room_state == ROOM_BROWSING || (room_connected && room_state == ROOM_GUEST))
 		return;
 
-	if (room_state == ROOM_SEARCH && now >= room_deadline)
-	{
-		NET_RoomClose ();
-		return;
-	}
 
-	Room_Read (now);
+	if (room_state != ROOM_STARTING)
+		Room_Read (now);
 	if (room_state == ROOM_HOST)
 	{
 		if (!room_connected)
@@ -881,10 +1018,30 @@ void NET_RoomPoll (void)
 			room_send_at = now + (room_connected ? 0.5 : 0.2);
 		}
 	}
-	else if (room_state == ROOM_SEARCH && now >= room_send_at)
+	else if (room_state == ROOM_SEARCH)
 	{
-		Room_Send (ROOM_QUERY, NULL);
-		room_send_at = now + 0.65;
+		if (now >= room_deadline)
+		{
+			if (hostCacheCount)
+				room_state = ROOM_BROWSING;
+			else
+			{
+				char *error = "Could not send LAN discovery.";
+#ifdef NET_BROADCAST_FALLBACK
+				if (!room_search_directed && room_driver == &net_landrivers[0] && UDP_LastBroadcastError ())
+					error = UDP_LastBroadcastError ();
+#endif
+				NET_RoomClose ();
+				if (!room_search_sent)
+					room_error = error;
+			}
+		}
+		else if (now >= room_send_at)
+		{
+			if (Room_Send (ROOM_QUERY, room_search_directed ? &room_search_address : NULL) > 0)
+				room_search_sent = true;
+			room_send_at = now + 0.65;
+		}
 	}
 	else if (room_state == ROOM_GUEST && now >= room_send_at)
 	{
@@ -911,6 +1068,13 @@ void NET_RoomPoll (void)
 		room_driver->Write (room_socket, (byte *)&join, sizeof(join), &room_host);
 		room_send_at = now + 0.7;
 	}
+	else if (room_state == ROOM_CONNECTING)
+	{
+		if (now >= room_deadline)
+			Room_LaunchFailed ("Could not connect to the match.");
+		else if (now >= room_send_at)
+			Room_ConnectGame (now);
+	}
 	else if (room_state == ROOM_PREPARING)
 	{
 		if (!room_connected && now >= room_send_at)
@@ -931,6 +1095,14 @@ void NET_RoomPoll (void)
 			return;
 		}
 
+		if (!room_host_ready)
+		{
+			// Start the guest deadline once the host can accept connections.
+			Con_Printf ("Co-op: host loaded in %.1fs\n", now - (room_start_deadline - room_loading_timeout));
+			room_host_ready = true;
+			room_start_deadline = now + room_loading_timeout;
+		}
+
 		if (!room_connected && now >= room_send_at && now < room_start_deadline)
 		{
 			Room_SendToGuests (ROOM_START);
@@ -943,6 +1115,7 @@ void NET_RoomPoll (void)
 
 		if (ready >= room_expected || now >= room_start_deadline)
 		{
+			Con_Printf ("Co-op: %d/%d players ready after %.1fs\n", ready, room_expected, now - (room_start_deadline - room_loading_timeout));
 			for (i = 0; i < svs.maxclients; i++)
 			{
 				host_client = &svs.clients[i];

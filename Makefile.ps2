@@ -34,6 +34,8 @@ COMMON_OBJS = \
 	source/menu/menu_custommaps.o \
 	source/menu/menu_helper.o \
 	source/menu/menu_main.o \
+	source/coop_room.o \
+	source/net_connect.o \
 	source/menu/menu_stockmaps.o \
 	source/menu/menu_lobby.o \
 	source/menu/menu_gamesettings.o \
@@ -57,6 +59,7 @@ COMMON_OBJS = \
 	source/mathlib.o \
 	source/matrixlib.o \
 	source/platform/ps2/net_dgrm.o \
+	source/net_datagram.o \
 	source/net_loop.o \
 	source/platform/ps2/net_main.o \
 	source/net_vcr.o \
@@ -121,7 +124,7 @@ IOP_OBJS = $(addprefix $(BUILD)/,$(addsuffix _irx.o,$(IOP_MODULES)))
 EE_OBJS = $(addprefix $(BUILD)/,$(COMMON_OBJS)) $(IOP_OBJS)
 EE_INCS = -I$(PS2SDK)/ports/include -I$(PS2DEV)/gsKit/include
 EE_CFLAGS = -std=gnu99 -fsigned-char -fcommon -fno-strict-aliasing \
-	-DGLQUAKE -D__PS2__ -DPLATFORM_SUPPORTS_RUMBLE -DPLATFORM_HAS_PRES_SENS_INPUTS -DPLATFORM_USES_FRAME_DEADLINES -DAREA_DEPTH=7 -DPLATFORM_KEYBOARD_OSK -DPLATFORM_USES_PROJECTION_WIDESCREEN \
+	-DGLQUAKE -D__PS2__ -DMENU_COOPERATIVE -DNET_DATAGRAM_WAIT_FOR_PEER -DPLATFORM_SUPPORTS_RUMBLE -DPLATFORM_HAS_PRES_SENS_INPUTS -DPLATFORM_USES_FRAME_DEADLINES -DAREA_DEPTH=7 -DPLATFORM_KEYBOARD_OSK -DPLATFORM_USES_PROJECTION_WIDESCREEN \
 	-DPLATFORM_USES_GENERIC_GLYPHS -DPLATFORM_DISALLOW_GLYPH_OVERRIDE \
 	-DPLATFORM_DIRECTORY=ps2 -DPLATFORM_RENDERER=gs -DMAX_AI_COUNT=24 \
 	-DGIT_VERSION=\"$(GIT_VERSION)\"

@@ -19,7 +19,15 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 */
 // net_udp.h
 
+// SOC cannot bind a UDP socket to port 0.
+#define UDP_FIRST_EPHEMERAL_PORT 49152
+
 int  UDP_Init (void);
+int  UDP_PrepareInfrastructure (int *socket);
+qboolean UDP_InfrastructureReady (void);
+char *UDP_InfrastructureError (char *fallback);
+void UDP_CancelInfrastructure (void);
+qboolean UDP_AdoptListener(int socket);
 void UDP_Shutdown (void);
 void UDP_Listen (qboolean state);
 int  UDP_OpenSocket (int port);

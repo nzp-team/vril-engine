@@ -48,7 +48,7 @@ net_landriver_t net_landrivers[MAX_NET_DRIVERS] = {
       UDP_AddrToString, UDP_StringToAddr,
       UDP_GetSocketAddr, UDP_GetNameFromAddr,
       UDP_GetAddrFromName, UDP_AddrCompare,
-      UDP_GetSocketPort, UDP_SetSocketPort }
+      UDP_GetSocketPort, UDP_SetSocketPort, UDP_AdoptListener }
 };
 
 int net_numlandrivers = 1;

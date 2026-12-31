@@ -27,7 +27,7 @@ LDFLAGS += -sMIN_WEBGL_VERSION=1 -sMAX_WEBGL_VERSION=1 \
 	-sENVIRONMENT=web -sFORCE_FILESYSTEM=1 -sASSERTIONS=$(WEB_DEBUG) \
 	-sEXPORTED_RUNTIME_METHODS=FS,IDBFS,callMain -sINVOKE_RUN=0 -lidbfs.js
 else
-CPPFLAGS += -DPLATFORM_SUPPORTS_VIDEO_OPTIONS
+CPPFLAGS += -DPLATFORM_SUPPORTS_VIDEO_OPTIONS -DMENU_COOPERATIVE
 CFLAGS += $(shell $(PKG_CONFIG) --cflags sdl2 | sed 's/-Dmain=SDL_main//')
 endif
 ifneq ($(findstring clang,$(shell $(CC) --version)),)
@@ -39,7 +39,11 @@ endif
 ifneq ($(WEB),1)
 LDLIBS := $(shell $(PKG_CONFIG) --libs sdl2) -lSDL2_mixer -lm
 TARGET_TRIPLE := $(shell $(CC) -dumpmachine)
+ifneq ($(strip $(foreach os,darwin freebsd openbsd netbsd,$(findstring $(os),$(TARGET_TRIPLE)))),)
+CPPFLAGS += -DNET_SOCKADDR_HAS_LEN
+endif
 ifneq ($(findstring mingw,$(TARGET_TRIPLE)),)
+CPPFLAGS += -DNET_USE_WINSOCK
 LDLIBS += -static \
 	-lopengl32 \
 	-lws2_32 \
@@ -62,7 +66,7 @@ ENGINE_SOURCES := $(wildcard source/*.c) $(wildcard source/menu/*.c) $(wildcard 
 SDL_SOURCES := $(wildcard source/platform/sdl/*.c) $(wildcard source/platform/sdl/gl/*.c)
 SOURCES := $(filter-out source/render/r_model_soft.c,$(ENGINE_SOURCES)) $(SDL_SOURCES)
 ifeq ($(WEB),1)
-SOURCES := $(filter-out source/platform/sdl/net_udp_sdl.c source/platform/sdl/net_dgrm.c,$(SOURCES))
+SOURCES := $(filter-out source/net_datagram.c source/net_udp_bsd.c source/platform/sdl/net_udp_sdl.c source/platform/sdl/net_dgrm.c,$(SOURCES))
 endif
 OBJECTS := $(patsubst source/%.c,$(BUILD)/%.o,$(SOURCES))
 ifeq ($(WEB),1)

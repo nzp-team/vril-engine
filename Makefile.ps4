@@ -19,7 +19,7 @@ LD := ld.lld
 HOST_TOOLS := $(TOOLCHAIN)/bin/$(if $(filter Darwin,$(shell uname -s)),macos,linux)
 
 CPPFLAGS := -I$(BUILD)/compat -Isource -I$(BUILD) -I$(PS4_DEPS)/include \
-    -DGLQUAKE -DPLATFORM_PS4 -DPLATFORM_DIRECTORY=ps4 -DPLATFORM_RENDERER=gnm \
+    -DGLQUAKE -DPLATFORM_PS4 -DMENU_COOPERATIVE -DPLATFORM_DIRECTORY=ps4 -DPLATFORM_RENDERER=gnm \
     -DMAX_AI_COUNT=24 -DPLATFORM_SUPPORTS_GYRO -DPLATFORM_SUPPORTS_RUMBLE \
     -DPLATFORM_USES_GENERIC_GLYPHS -DPLATFORM_DISALLOW_GLYPH_OVERRIDE \
     -DPLATFORM_SUPPORTS_LIGHTBAR -DPLATFORM_KEYBOARD_SYSTEM=1 -DPLATFORM_KEYBOARD_OSK
@@ -36,7 +36,7 @@ LDLIBS := -lmpg123 -lm -lc -lpthread -lkernel \
 
 ENGINE := $(wildcard source/*.c source/menu/*.c source/qcvm/*.c source/render/*.c source/tests/*.c)
 
-SOURCES := $(filter-out source/render/r_model_soft.c,$(ENGINE)) \
+SOURCES := $(filter-out source/render/r_model_soft.c source/net_udp_bsd.c,$(ENGINE)) \
     $(wildcard source/platform/ps4/*.c)
 CPPFLAGS += -DUSE_OPENGNM -I$(PS4_DEPS)/include/opengnm -I$(PS4_DEPS)/include/freegnm-helpers
 CFLAGS += -ffunction-sections -fdata-sections

@@ -21,6 +21,7 @@
 
 int
 UDP_Init(void);
+qboolean UDP_AdoptListener(int socket);
 void
 UDP_Shutdown(void);
 void

@@ -20,6 +20,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 // net_adhoc.c
 
 #include "../../nzportable_def.h"
+#include "../../net_listener.h"
 #include "net_adhoc.h"
 
 #include <sys/types.h>
@@ -48,7 +49,7 @@ typedef struct sockaddr_adhoc
 
 static int net_acceptsocket = -1;		// socket for fielding new connections
 static int net_controlsocket = -1;
-static int net_broadcastsocket = 0;
+static int net_broadcastsocket = -1;
 static struct qsockaddr broadcastaddr;
 static qboolean socket_failed;
 
@@ -129,23 +130,14 @@ void AdHoc_Shutdown (void)
 
 //=============================================================================
 
+qboolean AdHoc_AdoptListener(int socket)
+{
+	return NET_AdoptListener (&net_acceptsocket, socket);
+}
+
 void AdHoc_Listen (qboolean state)
 {
-	// enable listening
-	if (state)
-	{
-		if (net_acceptsocket != -1)
-			return;
-		if ((net_acceptsocket = AdHoc_OpenSocket (net_hostport)) == -1)
-			Sys_Error ("AdHoc_Listen: Unable to open accept socket\n");
-		return;
-	}
-
-	// disable listening
-	if (net_acceptsocket == -1)
-		return;
-	AdHoc_CloseSocket (net_acceptsocket);
-	net_acceptsocket = -1;
+	NET_SetListener (&net_acceptsocket, state, AdHoc_OpenSocket, AdHoc_CloseSocket, "AdHoc");
 }
 
 //=============================================================================
@@ -170,7 +162,7 @@ int AdHoc_OpenSocket (int port)
 int AdHoc_CloseSocket (int socket)
 {
 	if (socket == net_broadcastsocket)
-		net_broadcastsocket = 0;
+		net_broadcastsocket = -1;
 	return sceNetAdhocPdpDelete(socket, 0);
 }
 
@@ -252,8 +244,6 @@ int AdHoc_Broadcast (int socket, byte *buf, int len)
 
 	if (socket != net_broadcastsocket)
 	{
-		if (net_broadcastsocket != 0)
-			Sys_Error("Attempted to use multiple broadcasts sockets\n");
 		ret = AdHoc_MakeSocketBroadcastCapable (socket);
 		if (ret == -1)
 		{

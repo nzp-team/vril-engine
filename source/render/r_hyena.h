@@ -119,6 +119,8 @@ void
 Hyena_DestroyTexture(int texture);
 void
 Hyena_DestroyTextures(void);
+unsigned int
+Hyena_TextureGeneration(void);
 
 void
 Hyena_Set2D(void);

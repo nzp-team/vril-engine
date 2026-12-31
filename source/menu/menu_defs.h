@@ -55,10 +55,6 @@ extern int				m_previous_state;
 #define m_coop_join     29
 #define m_coop_wait     30
 
-#if !defined(__EMSCRIPTEN__) && (defined(PLATFORM_SDL) || defined(PSP) || defined(__PSP2__) || defined(__3DS__) || defined(PLATFORM_PS3) || defined(PLATFORM_PS4) || defined(PLATFORM_XBOX))
-#define MENU_COOPERATIVE
-#endif
-
 #ifdef MENU_COOPERATIVE
 void Menu_CoopNetwork_Set (void);
 void Menu_CoopLaunchFailed (char *error);
@@ -301,7 +297,7 @@ void Menu_KeyInput (int key);
 void Menu_UnbindCommand (char *command);
 void Menu_WaitForKeybind (int key);
 
-void Menu_LoadPics (void);
+qboolean Menu_PreparePics (void);
 void Menu_SetSound (int type);
 image_t Menu_PickBackground (void);
 void Menu_DrawTextCentered (int x, int y, char* text, int r, int g, int b, int a);

@@ -170,6 +170,7 @@ typedef struct {
     int (*AddrCompare) (struct qsockaddr * addr1, struct qsockaddr * addr2);
     int (*GetSocketPort) (struct qsockaddr * addr);
     int (*SetSocketPort) (struct qsockaddr * addr, int port);
+	qboolean (*AdoptListener)(int socket);
 } net_landriver_t;
 
 #define MAX_NET_DRIVERS 8
@@ -217,6 +218,8 @@ NET_FreeQSocket(qsocket_t *);
 double
 SetNetTime(void);
 
+#include "../../net_room_listing.h"
+
 #define HOSTCACHESIZE 8
 
 typedef struct {
@@ -228,6 +231,7 @@ typedef struct {
     int              driver;
     int              ldriver;
     struct qsockaddr addr;
+    coop_room_listing_t room;
 } hostcache_t;
 
 extern int hostCacheCount;

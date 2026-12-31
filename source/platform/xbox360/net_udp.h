@@ -55,3 +55,5 @@ int
 UDP_GetSocketPort(struct qsockaddr * addr);
 int
 UDP_SetSocketPort(struct qsockaddr * addr, int port);
+
+qboolean UDP_AdoptListener (int socket);
