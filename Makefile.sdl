@@ -19,6 +19,7 @@ CFLAGS ?= -O2 -g
 CFLAGS += -std=gnu99 -Wall -Wno-unused-variable -Wno-unused-but-set-variable -MMD -MP
 ifeq ($(WEB),1)
 CPPFLAGS := $(filter-out -DPLATFORM_SUPPORTS_GYRO -DPLATFORM_SUPPORTS_RUMBLE -DPLATFORM_SUPPORTS_LIGHTBAR,$(CPPFLAGS))
+CPPFLAGS += -DSDL_AUDIO_BUFFER_FRAMES=2048
 CFLAGS += -sUSE_SDL=2 --use-port=sdl2_mixer:formats=mp3
 LDLIBS := -sUSE_SDL=2 --use-port=sdl2_mixer:formats=mp3 -lm
 LDFLAGS += -sMIN_WEBGL_VERSION=1 -sMAX_WEBGL_VERSION=1 \

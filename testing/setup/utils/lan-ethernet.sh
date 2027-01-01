@@ -34,6 +34,8 @@ function prepare_lan_ethernet()
             ethtool -K "${lan_interface}" tx off ||
                 print_error "Could not disable transmit checksum offload for xemu." 1
             ip link set "${lan_interface}x" up
+            ip route add broadcast 255.255.255.255 dev "${lan_interface}" table local ||
+                print_error "Could not route lobby broadcasts to xemu." 1
             export VRIL_XEMU_LAN_INTERFACE="${lan_interface}x"
             ;;
     esac

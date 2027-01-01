@@ -23,6 +23,9 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA 02111-1307, USA.
 #endif
 
 #define SDL_DMA_SAMPLES 32768
+#ifndef SDL_AUDIO_BUFFER_FRAMES
+#define SDL_AUDIO_BUFFER_FRAMES 1024
+#endif
 #ifdef __EMSCRIPTEN__
 static qboolean web_audio_open;
 #else
@@ -38,8 +41,11 @@ static void SDLCALL AudioCallback(void *userdata, Uint8 *stream, int length)
 	(void)userdata;
 #ifdef __EMSCRIPTEN__
 	SDL_MixAudioFormat(stream, shm->buffer + offset, AUDIO_S16SYS, first, SDL_MIX_MAXVOLUME);
-	if (first < length)
+	memset(shm->buffer + offset, 0, first);
+	if (first < length) {
 		SDL_MixAudioFormat(stream + first, shm->buffer, AUDIO_S16SYS, length - first, SDL_MIX_MAXVOLUME);
+		memset(shm->buffer, 0, length - first);
+	}
 #else
 	memcpy(stream, shm->buffer + offset, first);
 	if (first < length)
@@ -59,7 +65,7 @@ qboolean SNDDMA_Init(void)
 	wanted.freq = 44100;
 	wanted.format = AUDIO_S16SYS;
 	wanted.channels = 2;
-	wanted.samples = 1024;
+	wanted.samples = SDL_AUDIO_BUFFER_FRAMES;
 	wanted.callback = AudioCallback;
 #ifdef __EMSCRIPTEN__
 	if (Mix_OpenAudio(wanted.freq, wanted.format, wanted.channels, wanted.samples) < 0) {
@@ -84,6 +90,7 @@ qboolean SNDDMA_Init(void)
 	shm->samples = SDL_DMA_SAMPLES;
 	shm->samplepos = 0;
 	shm->submission_chunk = 1;
+	audio_position = 0;
 	shm->buffer = calloc(SDL_DMA_SAMPLES * (shm->samplebits / 8), sizeof(*shm->buffer));
 	if (!shm->buffer) {
 #ifdef __EMSCRIPTEN__

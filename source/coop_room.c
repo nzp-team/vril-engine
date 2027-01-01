@@ -342,7 +342,7 @@ void NET_RoomCacheListing (hostcache_t *entry, const coop_room_listing_t *listin
 
 static void Room_Close (qboolean notify)
 {
-	if (room_socket >= 0)
+	if (room_driver && room_socket >= 0)
 	{
 #ifdef NET_ADHOC_BEACONS
 		if (room_state == ROOM_HOST || room_state == ROOM_PREPARING)

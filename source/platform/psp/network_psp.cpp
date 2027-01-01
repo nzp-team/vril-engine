@@ -60,8 +60,6 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #define ADHOC_ENOENTRY		0x80410716
 
 #define MAXHOSTNAMELEN	64
-#define EWOULDBLOCK		111
-#define ECONNREFUSED	11
 
 int totalAccessPoints = 0;
 int accessPointNumber[100];
@@ -311,7 +309,7 @@ namespace quake
 				ret = recvfrom (socket, buf, len, 0, (struct sockaddr *)addr, (socklen_t*)&addrlen);
 				if (ret == -1)
 				{
-					int socket_error = sceNetInetGetErrno();
+					int socket_error = errno;
 					if (socket_error == EWOULDBLOCK || socket_error == ECONNREFUSED)
 					{
 						return 0;
@@ -361,10 +359,9 @@ namespace quake
 				int ret;
 
 				ret = sendto (socket, buf, len, 0, (struct sockaddr *)addr, sizeof(struct qsockaddr));
-				//ret = sceNetInetSendto (socket, buf, len, 0, (struct sockaddr *)addr, sizeof(struct qsockaddr));
 				if (ret == -1)
 				{
-					int socket_error = sceNetInetGetErrno();
+					int socket_error = errno;
 					if (socket_error == EWOULDBLOCK || socket_error == ECONNREFUSED)
 					{
 						return 0;

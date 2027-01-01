@@ -26,7 +26,6 @@
 #include <errno.h>
 
 static int control_socket = -1, accept_socket = -1;
-static uint32_t local_address;
 static struct qsockaddr broadcast_address;
 extern struct netif * g_pnetif;
 typedef char address_size_check[sizeof(struct sockaddr_in) == sizeof(struct qsockaddr) ? 1 : -1];
@@ -43,12 +42,22 @@ Address(struct qsockaddr * addr, uint32_t ip, int port)
     value->sin_port        = htons(port);
 }
 
+static uint32_t
+LocalAddress(void)
+{
+    const ip4_addr_t * ip = netif_ip4_addr(g_pnetif);
+
+    ip4addr_ntoa_r(ip, my_tcpip_address, sizeof(my_tcpip_address));
+    return ip->addr;
+}
+
 int
 UDP_OpenSocket(int port)
 {
     int enabled = 1;
     int handle  = lwip_socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     struct qsockaddr address;
+    int result;
 
     if (handle < 0) {
         Con_Printf("UDP socket port %d: %d\n", port, errno);
@@ -56,7 +65,7 @@ UDP_OpenSocket(int port)
     }
 
     Address(&address, INADDR_ANY, port);
-    int result = lwip_ioctl(handle, FIONBIO, &enabled);
+    result = lwip_ioctl(handle, FIONBIO, &enabled);
     if (result < 0)
         Con_Printf("UDP nonblocking port %d: %d\n", port, errno);
     else {
@@ -68,6 +77,8 @@ UDP_OpenSocket(int port)
         UDP_CloseSocket(handle);
         return -1;
     }
+
+    LocalAddress();
     return handle;
 }
 
@@ -86,15 +97,20 @@ UDP_Init(void)
 {
     extern cvar_t hostname;
     int enabled = 1;
+    int result;
 
     if (COM_CheckParm("-noudp"))
         return -1;
 
-    if (nxNetInit(NULL) < 0) {
-        Con_Printf("Xbox networking unavailable.\n");
+    result = nxNetInit(NULL);
+    // nxdk leaves DHCP running after its initial wait expires.
+    if (result == -2 && g_pnetif)
+        Con_Printf("Xbox DHCP pending (nxNetInit returned %d)\n", result);
+    else if (result < 0 || !g_pnetif) {
+        Con_Printf("Xbox networking unavailable: nxNetInit returned %d\n", result);
         return -1;
     }
-    local_address  = netif_ip4_addr(g_pnetif)->addr;
+
     control_socket = UDP_OpenSocket(0);
     if (control_socket < 0) {
         nxNetShutdown();
@@ -102,7 +118,6 @@ UDP_Init(void)
     }
     lwip_setsockopt(control_socket, SOL_SOCKET, SO_BROADCAST, &enabled, sizeof(enabled));
     Address(&broadcast_address, INADDR_BROADCAST, net_hostport);
-    Q_strlcpy(my_tcpip_address, ip4addr_ntoa(netif_ip4_addr(g_pnetif)), sizeof(my_tcpip_address));
     if (!strcmp(hostname.string, "UNNAMED"))
         Cvar_Set("hostname", "Xbox");
     tcpipAvailable = true;
@@ -223,7 +238,7 @@ UDP_GetSocketAddr(int handle, struct qsockaddr * addr)
     int result = lwip_getsockname(handle, (struct sockaddr *) addr, &size);
 
     if (!result && (value->sin_addr.s_addr == INADDR_ANY || value->sin_addr.s_addr == htonl(INADDR_LOOPBACK)))
-        value->sin_addr.s_addr = local_address;
+        value->sin_addr.s_addr = LocalAddress();
     return result;
 }
 

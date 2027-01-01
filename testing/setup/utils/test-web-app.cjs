@@ -32,7 +32,7 @@ const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 
 function emulateInstalled() {
   const media = window.matchMedia.bind(window);
-  window.matchMedia = query => media(query === '(display-mode: standalone)' ? '(min-width: 0px)' : query);
+  window.matchMedia = query => media(query === '(display-mode: fullscreen)' ? '(min-width: 0px)' : query);
   delete window.showDirectoryPicker;
 }
 
@@ -135,6 +135,8 @@ async function main() {
     }
     await page.goto(url);
     await ready();
+    const manifestResponse = await context.request.get(new URL('manifest.webmanifest', url).href);
+    assert.equal((await manifestResponse.json()).display, 'fullscreen');
     assert(await page.locator('#install').isVisible());
     assert(await page.locator('#directory').isHidden());
     assert(await page.locator('#export').isHidden());
