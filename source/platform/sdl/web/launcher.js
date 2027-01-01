@@ -30,7 +30,10 @@ const installButton = document.querySelector('#install');
 const directoryButton = document.querySelector('#directory');
 const exportButton = document.querySelector('#export');
 const directoryInput = document.querySelector('#content-directory');
-const standalone = matchMedia('(display-mode: standalone)');
+const fullscreenMode = matchMedia('(display-mode: fullscreen)');
+const standaloneMode = matchMedia('(display-mode: standalone)');
+const installedModes = [fullscreenMode, standaloneMode, matchMedia('(display-mode: minimal-ui)')];
+const xboxBrowser = /\bXbox\b/i.test(navigator.userAgent);
 const state = window.vrilState = { status: 'loading', logs: [], error: null };
 const content = window.vrilContent = new GameContent(loadingAsset);
 let engine;
@@ -90,12 +93,14 @@ document.addEventListener('touchend', event => {
   if (textInputMode) textInput.focus({ preventScroll: true });
 });
 
-document.addEventListener('pointerdown', event => { touchInput = event.pointerType === 'touch'; });
+playButton.addEventListener('pointerdown', event => {
+  touchInput = event.pointerType === 'touch' && navigator.maxTouchPoints > 0 && !xboxBrowser;
+});
 document.addEventListener('keydown', () => { touchInput = false; });
 canvas.addEventListener('touchcancel', () => { if (engine) engine.touchCancelled = true; });
 
 function installed() {
-  return standalone.matches || navigator.standalone === true;
+  return installedModes.some(mode => mode.matches) || navigator.standalone === true;
 }
 
 function log(message) {
@@ -143,7 +148,7 @@ function ready(message = '') {
         ? 'Choose location to copy game data for local use, or import an existing directory (mods)'
         : '(example flow: export -> install user map -> import)';
   }
-  hint.textContent = message;
+  hint.textContent = message || (xboxBrowser ? 'After selecting Play, hold the Menu button and choose “Use game controls” in Edge.' : '');
 }
 
 async function prepareOffline() {
@@ -230,13 +235,14 @@ playButton.addEventListener('click', async () => {
   actions.hidden = true;
   progress.hidden = false;
   try {
-
     await content.requestAccess();
   } catch (error) {
     ready(error.message);
     return;
   }
   try {
+    if (standaloneMode.matches && !fullscreenMode.matches && navigator.userAgent.includes('Android'))
+      document.documentElement.requestFullscreen?.().catch(() => {});
     navigator.storage?.persist?.().catch(log);
 
     loadingAsset('Loading', 'engine.js', 0);
@@ -284,7 +290,7 @@ window.addEventListener('beforeinstallprompt', event => {
   event.preventDefault();
   installPrompt = event;
 });
-standalone.addEventListener('change', () => { if (state.status === 'ready') ready(); });
+for (const mode of installedModes) mode.addEventListener('change', () => { if (state.status === 'ready') ready(); });
 installButton.addEventListener('click', async () => {
   if (!offlineReady) {
     hint.textContent = window.isSecureContext

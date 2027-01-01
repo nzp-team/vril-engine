@@ -120,7 +120,7 @@ function launch_platform()
     fi
     if [[ "${mode}" == host ]]; then
         printf '%s -port %s -lan-test-host %s\n' "${args}" "${host_port}" "${map}" > "${game}/setup.ini"
-    elif [[ "${PLATFORM}" == linux ]]; then
+    elif [[ "${PLATFORM}" == linux || "${PLATFORM}" == xbox ]]; then
         printf '%s -port %s -lan-test-join broadcast\n' "${args}" "${host_port}" > "${game}/setup.ini"
     else
         printf '%s -port %s -lan-test-join %s:%s\n' "${args}" "${client_port}" "${lan_peer_address}" "${host_port}" > "${game}/setup.ini"
@@ -153,6 +153,8 @@ function launch_peer()
 
     if [[ "${mode}" == host ]]; then
         args+=(-port "${host_port}" -lan-test-host "${map}")
+    elif [[ "${PLATFORM}" == xbox ]]; then
+        args+=(-port "${host_port}" -lan-test-join broadcast)
     else
         args+=(-port "${client_port}" -lan-test-join "${lan_platform_address}:${host_port}")
     fi
@@ -234,7 +236,7 @@ function run_direction()
         "${logs}/${host}-host-udp.log" "${dhcp_log}"; do
         if [[ -s "${log}" ]]; then
             printf '\n%s\n' "${log##*/}" >&2
-            grep -Ei 'UDP initialized|trying|No Response|Bad Response|Network Error|Connection accepted|Signon|\bport [0-9]+' "${log}" >&2 || true
+            grep -Ei 'UDP initialized|nxNetInit|trying|No Response|Bad Response|Network Error|Connection accepted|Signon|\bport [0-9]+' "${log}" >&2 || true
             tail -n 12 "${log}" >&2
         fi
     done

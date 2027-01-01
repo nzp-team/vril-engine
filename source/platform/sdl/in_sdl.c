@@ -110,6 +110,12 @@ static void IN_SDLOpenController(int device_index)
 	controller = SDL_GameControllerOpen(device_index);
 	if (!controller) return;
 	for (i = 0; i < MAX_SDL_CONTROLLERS; ++i) {
+		if (sdl_controllers[i] == controller) {
+			SDL_GameControllerClose(controller);
+			return;
+		}
+	}
+	for (i = 0; i < MAX_SDL_CONTROLLERS; ++i) {
 		if (!sdl_controllers[i]) {
 			sdl_controllers[i] = controller;
 			if (SDL_GameControllerHasSensor(controller, SDL_SENSOR_GYRO))
@@ -124,13 +130,15 @@ static void IN_SDLOpenController(int device_index)
 void IN_PlatformInit(void)
 {
 	int i;
-#ifdef __EMSCRIPTEN__
-	if (Web_StartedWithTouch())
-		IN_SetActiveDevice(IN_DEVICE_TOUCH);
-#endif
 	Cvar_SetValue("in_anub_mode", 1);
 	for (i = 0; i < SDL_NumJoysticks(); ++i)
 		IN_SDLOpenController(i);
+#ifdef __EMSCRIPTEN__
+	if (Web_StartedWithTouch())
+		IN_SetActiveDevice(IN_DEVICE_TOUCH);
+	else if (sdl_controller)
+		IN_SetActiveDevice(IN_DEVICE_GAMEPAD);
+#endif
 }
 
 void IN_PlatformShutdown(void)

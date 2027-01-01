@@ -383,6 +383,8 @@ Touch_Event(long long id, touch_event_t event, float x, float y)
 {
     touch_finger_t * finger;
 
+    if (event != TOUCH_DOWN && IN_GetActiveDevice() != IN_DEVICE_TOUCH)
+        return;
     IN_SetActiveDevice(IN_DEVICE_TOUCH);
     Menu_SetInputDevice(IN_DEVICE_TOUCH);
     if (key_dest == key_message || key_dest == key_console) {

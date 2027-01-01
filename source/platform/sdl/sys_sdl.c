@@ -586,7 +586,7 @@ void Sys_SendKeyEvents(void)
 	}
 #ifdef __EMSCRIPTEN__
 	Web_UpdateTextInput();
-	IN_SetMouseToRelative(key_dest == key_game && IN_GetActiveDevice() != IN_DEVICE_TOUCH);
+	IN_SetMouseToRelative(key_dest == key_game && IN_GetActiveDevice() == IN_DEVICE_KEYBOARD_MOUSE);
 #else
 	SDL_SetRelativeMouseMode((key_dest == key_game && IN_GetActiveDevice() != IN_DEVICE_TOUCH &&
 		SDL_GetKeyboardFocus() == sdl_window) ? SDL_TRUE : SDL_FALSE);

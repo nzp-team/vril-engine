@@ -57,6 +57,7 @@ UDP_OpenSocket(int port)
 {
     int enabled = 1;
     int socket  = sceNetSocket("vril UDP", ORBIS_NET_AF_INET, ORBIS_NET_SOCK_DGRAM, 0);
+    int result;
     struct qsockaddr addr;
 
     if (socket < 0) {
@@ -66,7 +67,7 @@ UDP_OpenSocket(int port)
 
     Address(&addr, 0, port);
 
-    int result = sceNetSetsockopt(socket, SOL_socketET_PS4, SO_NBIO_PS4, &enabled, sizeof(enabled));
+    result = sceNetSetsockopt(socket, SOL_SOCKET_PS4, SO_NBIO_PS4, &enabled, sizeof(enabled));
     if (result < 0)
         Con_Printf("UDP nonblocking port %d: %d\n", port, result);
     else {
