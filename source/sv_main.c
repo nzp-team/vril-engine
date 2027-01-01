@@ -1870,11 +1870,17 @@ static int W_fopen_path (char *path)
 	if (size < 0 || !file)
 		return -1;
 
-	w_file_buffer = Z_Malloc(size + 1);
+	w_file_buffer = malloc((size_t)size + 1);
+	if (!w_file_buffer)
+	{
+		fclose(file);
+		Con_Printf("Could not allocate waypoint buffer for %s\n", path);
+		return -1;
+	}
 	if (size > 0 && fread(w_file_buffer, 1, size, file) != (size_t)size)
 	{
 		fclose(file);
-		Z_Free(w_file_buffer);
+		free(w_file_buffer);
 		w_file_buffer = NULL;
 		return -1;
 	}
@@ -1899,8 +1905,7 @@ int W_fopenbeta(void)
 void W_fclose (int h)
 {
 	(void)h;
-	if (w_file_buffer)
-		Z_Free(w_file_buffer);
+	free(w_file_buffer);
 	w_file_buffer = NULL;
 	w_file_size = 0;
 	w_file_pos = 0;
